@@ -99,23 +99,23 @@ export function FormatsSection({ formats, onChange }: FormatsSectionProps) {
                   <small>{row.detail}</small>
                 </span>
               </label>
-              <SliderField
-                id={`${row.id}-quality`}
-                label={row.sliderLabel}
-                min={row.min}
-                max={row.max}
-                value={sliderValue(formats, row.id)}
-                disabled={!enabled}
-                onChange={(value) => onChange(withSliderValue(formats, row.id, value))}
-              />
-              {row.id === 'jpeg' ? (
+              {enabled ? (
+                <SliderField
+                  id={`${row.id}-quality`}
+                  label={row.sliderLabel}
+                  min={row.min}
+                  max={row.max}
+                  value={sliderValue(formats, row.id)}
+                  onChange={(value) => onChange(withSliderValue(formats, row.id, value))}
+                />
+              ) : null}
+              {enabled && row.id === 'jpeg' ? (
                 <div className="color-row">
                   <label htmlFor="jpeg-background">Background</label>
                   <input
                     id="jpeg-background"
                     type="color"
                     value={formats.jpeg.background}
-                    disabled={!enabled}
                     onChange={(event) =>
                       onChange({ ...formats, jpeg: { ...formats.jpeg, background: event.target.value } })
                     }

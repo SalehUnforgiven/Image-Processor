@@ -478,13 +478,13 @@ export function AppShell() {
             </span>
             <div>
               <h1>Image Processor</h1>
-              <p>Local batch resize and conversion. Original files stay untouched.</p>
+              <p>Resize and convert folders of images on this computer, leaving every original file untouched.</p>
             </div>
           </div>
           <div className="header-tools">
             <button
               type="button"
-              className="button"
+              className="button ghost"
               onClick={resetSettings}
               disabled={browsing || starting || scanning || processing}
             >

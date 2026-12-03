@@ -68,7 +68,24 @@ export function ProgressSection({
       <ul className="checks">
         {checks.map((check) => (
           <li className={check.ok ? 'check ok' : 'check'} key={check.id}>
-            <span className="mark" aria-hidden="true" />
+            <span className="mark" aria-hidden="true">
+              {check.ok ? (
+                <svg viewBox="0 0 16 16" width="14" height="14">
+                  <path
+                    d="M3.2 8.3 6.3 11.2 12.8 4.6"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 16 16" width="14" height="14">
+                  <circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              )}
+            </span>
             <span>{check.label}</span>
             <span className="sr">{check.ok ? 'Ready' : 'Needed'}</span>
           </li>

@@ -143,18 +143,21 @@ h2 { font-size: 16px; font-weight: 650; }
 
 .theme-switch {
   display: inline-flex;
+  align-items: center;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 999px;
   overflow: hidden;
-  background: var(--surface);
+  background: transparent;
 }
 
 .theme-switch button {
-  height: 36px;
-  padding: 0 12px;
+  height: 26px;
+  padding: 0 10px;
   border: 0;
   background: transparent;
   color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
 }
 
 .theme-switch button + button { border-left: 1px solid var(--line); }
@@ -165,8 +168,8 @@ h2 { font-size: 16px; font-weight: 650; }
 }
 
 .theme-switch button.active {
-  background: var(--accent);
-  color: white;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 .brand p, .section-header p { margin-top: 2px; color: var(--muted); }
 
@@ -288,6 +291,16 @@ h2 { font-size: 16px; font-weight: 650; }
 }
 
 .button.primary { background: var(--accent); border-color: var(--accent); color: white; }
+.button.ghost {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+.button.ghost:hover:not(:disabled) { color: var(--ink); background: var(--sunken); }
 .button.primary:hover:not(:disabled) { background: var(--accent-strong); }
 .button.wide { width: 100%; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -382,8 +395,16 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 
 .check { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .check.ok { color: var(--ink); }
-.mark { width: 8px; height: 8px; border-radius: 50%; background: var(--neutral); flex: 0 0 auto; }
-.check.ok .mark { background: var(--ok); }
+.mark {
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--neutral);
+}
+.mark svg { display: block; }
+.check.ok .mark { color: var(--ok); }
 
 .sr {
   position: absolute;
