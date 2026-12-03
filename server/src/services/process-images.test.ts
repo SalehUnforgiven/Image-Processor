@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -8,8 +8,40 @@ import sharp from 'sharp';
 import { createDefaultJobDraft } from '../../../shared/defaults';
 import type { JobRequest } from '../../../shared/job';
 import { previewOutputSize } from '../../../shared/resize-preview';
+import type { OutputSettings } from '../../../shared/types';
 import { ScanPathError } from '../scan-errors';
 import { processImages } from './process-images';
+
+sharp.cache(false);
+
+async function writeSample(file: string): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await sharp({ create: { width: 8, height: 4, channels: 3, background: { r: 10, g: 20, b: 30 } } })
+    .png()
+    .toFile(file);
+}
+
+function jobRequest(
+  inputDir: string,
+  outputDir: string,
+  options: { prefix: boolean; preserve?: boolean; formats?: { jpeg?: boolean; webp?: boolean } },
+): JobRequest {
+  const draft = createDefaultJobDraft();
+  draft.resize = { mode: 'width', width: 4, height: 1080, fit: 'contain', withoutEnlargement: false };
+  const formats: OutputSettings = {
+    ...draft.formats,
+    jpeg: { ...draft.formats.jpeg, enabled: options.formats?.jpeg ?? true },
+    webp: { ...draft.formats.webp, enabled: options.formats?.webp ?? false },
+  };
+  return {
+    inputDir,
+    outputDir,
+    preserveFolderStructure: options.preserve ?? true,
+    includeParentFolderName: options.prefix,
+    resize: draft.resize,
+    formats,
+  };
+}
 
 async function removeTemp(target: string): Promise<void> {
   let lastError: unknown;
@@ -71,6 +103,126 @@ test('writes a resized image, skips a corrupt file, and does not modify the sour
     assert.equal(createHash('sha256').update(await readFile(source)).digest('hex'), beforeSource);
     assert.equal(createHash('sha256').update(await readFile(broken)).digest('hex'), beforeBroken);
   } finally {
+    await removeTemp(root);
+  }
+});
+
+test('prepends the input folder name to output filenames', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-'));
+  const input = path.join(root, 'Saleh');
+  const output = path.join(root, 'output');
+  try {
+    await writeSample(path.join(input, '01.png'));
+    const result = await processImages(jobRequest(input, output, { prefix: true }));
+    assert.equal(result.summary.succeeded, 1);
+    assert.equal(result.summary.outputFiles, 1);
+    assert.equal((await sharp(path.join(output, 'Saleh-01.jpg')).metadata()).format, 'jpeg');
+    await assert.rejects(stat(path.join(output, '01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Saleh', '01.jpg')));
+  } finally {
+    await removeTemp(root);
+  }
+});
+
+test('keeps the original filename when the parent prefix is disabled', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-off-'));
+  const input = path.join(root, 'Saleh');
+  const output = path.join(root, 'output');
+  try {
+    await writeSample(path.join(input, '01.png'));
+    await writeSample(path.join(input, 'Portraits', '01.png'));
+    const result = await processImages(jobRequest(input, output, { prefix: false }));
+    assert.equal(result.summary.succeeded, 2);
+    assert.equal(result.summary.outputFiles, 2);
+    assert.equal((await sharp(path.join(output, '01.jpg')).metadata()).format, 'jpeg');
+    assert.equal((await sharp(path.join(output, 'Portraits', '01.jpg')).metadata()).format, 'jpeg');
+    await assert.rejects(stat(path.join(output, 'Saleh-01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Portraits', 'Saleh-01.jpg')));
+  } finally {
+    await removeTemp(root);
+  }
+});
+
+test('preserves nested folders while prefixing the input folder name', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-nested-'));
+  const input = path.join(root, 'Saleh');
+  const output = path.join(root, 'output');
+  try {
+    await writeSample(path.join(input, 'Portraits', '01.png'));
+    const result = await processImages(jobRequest(input, output, { prefix: true }));
+    assert.equal(result.summary.succeeded, 1);
+    assert.equal(result.summary.outputFiles, 1);
+    assert.equal((await sharp(path.join(output, 'Portraits', 'Saleh-01.jpg')).metadata()).format, 'jpeg');
+    await assert.rejects(stat(path.join(output, 'Saleh-01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Portraits', '01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Saleh', 'Portraits', '01.jpg')));
+  } finally {
+    await removeTemp(root);
+  }
+});
+
+test('adds a numeric suffix when prefixed filenames collide', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-collision-'));
+  const input = path.join(root, 'Saleh');
+  const output = path.join(root, 'output');
+  const existing = path.join(output, 'Saleh-01.jpg');
+  try {
+    await writeSample(path.join(input, 'one', '01.png'));
+    await writeSample(path.join(input, 'two', '01.png'));
+    await mkdir(output, { recursive: true });
+    await writeFile(existing, 'keep-existing');
+    const result = await processImages(jobRequest(input, output, { prefix: true, preserve: false }));
+    assert.equal(result.summary.succeeded, 2);
+    assert.equal(result.summary.outputFiles, 2);
+    assert.equal(await readFile(existing, 'utf8'), 'keep-existing');
+    assert.equal((await sharp(path.join(output, 'Saleh-01-2.jpg')).metadata()).format, 'jpeg');
+    assert.equal((await sharp(path.join(output, 'Saleh-01-3.jpg')).metadata()).format, 'jpeg');
+    const names = await readdir(output);
+    assert.deepEqual(names.sort(), ['Saleh-01-2.jpg', 'Saleh-01-3.jpg', 'Saleh-01.jpg']);
+  } finally {
+    await removeTemp(root);
+  }
+});
+
+test('removes partial format files when a later format fails and keeps older files', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-partial-'));
+  const input = path.join(root, 'Saleh');
+  const output = path.join(root, 'output');
+  const existing = path.join(output, 'Saleh-02.jpg');
+  const kept = path.join(output, 'keep.txt');
+  const prototype = sharp.prototype as unknown as { webp: (options?: unknown) => sharp.Sharp };
+  const original = prototype.webp;
+  let webpCalls = 0;
+  prototype.webp = function failLater(this: sharp.Sharp, options?: unknown): sharp.Sharp {
+    webpCalls += 1;
+    if (webpCalls > 1) throw new Error('webp encoder failed');
+    return original.call(this, options);
+  };
+  try {
+    await writeSample(path.join(input, '01.png'));
+    await writeSample(path.join(input, '02.png'));
+    await mkdir(output, { recursive: true });
+    await writeFile(existing, 'keep-existing');
+    await writeFile(kept, 'keep-note');
+    const request = jobRequest(input, output, { prefix: true, formats: { jpeg: true, webp: true } });
+    const result = await processImages(request);
+
+    assert.equal(result.status, 'completed');
+    assert.equal(result.summary.succeeded, 1);
+    assert.equal(result.summary.failed, 1);
+    assert.equal(result.summary.outputFiles, 2);
+    assert.equal(result.failures.length, 1);
+    assert.equal(result.failures[0]?.relativePath, '02.png');
+    assert.equal((await sharp(path.join(output, 'Saleh-01.jpg')).metadata()).format, 'jpeg');
+    assert.equal((await sharp(path.join(output, 'Saleh-01.webp')).metadata()).format, 'webp');
+    await assert.rejects(stat(path.join(output, 'Saleh-02-2.jpg')));
+    await assert.rejects(stat(path.join(output, 'Saleh-02.webp')));
+    await assert.rejects(stat(path.join(output, 'Saleh-02-2.webp')));
+    assert.equal(await readFile(existing, 'utf8'), 'keep-existing');
+    assert.equal(await readFile(kept, 'utf8'), 'keep-note');
+    assert.equal(webpCalls, 2);
+  } finally {
+    prototype.webp = original;
     await removeTemp(root);
   }
 });

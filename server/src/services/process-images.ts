@@ -65,11 +65,7 @@ export async function processImages(request: JobRequest, options: ProcessImagesO
     try {
       const written = await writeImageFormats(inputRoot, output.resolved, image, request);
       outputFiles += written;
-      if (written === formats.length) succeeded += 1;
-      else {
-        failed += 1;
-        pushFailure(failures, relativePath);
-      }
+      succeeded += 1;
     } catch (error) {
       failed += 1;
       pushFailure(failures, relativePath);
@@ -115,25 +111,47 @@ async function writeImageFormats(
   request: JobRequest,
 ): Promise<number> {
   const source = sourcePath(inputRoot, image);
-  const directory = outputDirectory(outputRoot, inputRoot, image, request);
-  const base = baseName(image.fileName);
+  const directory = outputDirectory(outputRoot, image, request);
+  const base = outputFileBase(inputRoot, image.fileName, request.includeParentFolderName);
   const prepared = applyResize(
     sharp(source, { failOn: 'none', sequentialRead: true, pages: 1, animated: false }).rotate(),
     request.resize,
   );
-  let written = 0;
-  for (const format of enabledFormats(request)) {
-    const target = await reserveOutput(directory, base, extensionFor(format));
-    try {
+  const created: string[] = [];
+  try {
+    for (const format of enabledFormats(request)) {
+      const target = await reserveOutput(directory, base, extensionFor(format));
+      created.push(target);
       const buffer = await encode(prepared.clone(), format, request);
       await writeFile(target, buffer);
-      written += 1;
-    } catch (error) {
-      await rm(target, { force: true });
-      throw error;
+    }
+    return created.length;
+  } catch (error) {
+    await removeCreated(created);
+    throw error;
+  }
+}
+
+async function removeCreated(created: string[]): Promise<void> {
+  for (const target of created) {
+    let removed = false;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      try {
+        await rm(target, { force: true });
+        removed = true;
+        break;
+      } catch (error) {
+        lastError = error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOTEMPTY') break;
+        await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+      }
+    }
+    if (!removed) {
+      console.error('[START:ERROR]', { name: lastError instanceof Error ? lastError.name : 'CleanupError' });
     }
   }
-  return written;
 }
 
 function applyResize(image: sharp.Sharp, resize: ResizeSettings): sharp.Sharp {
@@ -186,17 +204,22 @@ function sourcePath(root: string, image: ScanImageRecord): string {
   return absolute;
 }
 
-function outputDirectory(outputRoot: string, inputRoot: string, image: ScanImageRecord, request: JobRequest): string {
-  const parts: string[] = [];
-  if (request.includeParentFolderName) {
-    const parent = path.basename(inputRoot);
-    if (!isSafeEntryName(parent)) throw new ScanPathError('The input folder name cannot be used in the output path.');
-    parts.push(parent);
-  }
-  if (request.preserveFolderStructure) parts.push(...safeRelativeParts(image.relativeDirectory));
+function outputDirectory(outputRoot: string, image: ScanImageRecord, request: JobRequest): string {
+  const parts = request.preserveFolderStructure ? safeRelativeParts(image.relativeDirectory) : [];
   const directory = path.resolve(outputRoot, ...parts);
   if (!isSameOrInside(outputRoot, directory)) throw new ScanPathError('The output path is not valid.');
   return directory;
+}
+
+function outputFileBase(inputRoot: string, fileName: string, includeParentFolderName: boolean): string {
+  const base = baseName(fileName);
+  if (!includeParentFolderName) return base;
+  const parent = path.basename(inputRoot);
+  const prefixed = `${parent}-${base}`;
+  if (!isSafeEntryName(parent) || !isSafeEntryName(prefixed)) {
+    throw new ScanPathError('The input folder name cannot be used in the output path.');
+  }
+  return prefixed;
 }
 
 function safeRelativeParts(relativeDirectory: string): string[] {
