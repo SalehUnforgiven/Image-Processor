@@ -112,7 +112,7 @@ async function writeImageFormats(
 ): Promise<number> {
   const source = sourcePath(inputRoot, image);
   const directory = outputDirectory(outputRoot, image, request);
-  const base = outputFileBase(inputRoot, image.fileName, request.includeParentFolderName);
+  const base = outputFileBase(image.relativeDirectory, image.fileName, request.includeParentFolderName);
   const prepared = applyResize(
     sharp(source, { failOn: 'none', sequentialRead: true, pages: 1, animated: false }).rotate(),
     request.resize,
@@ -211,14 +211,13 @@ function outputDirectory(outputRoot: string, image: ScanImageRecord, request: Jo
   return directory;
 }
 
-function outputFileBase(inputRoot: string, fileName: string, includeParentFolderName: boolean): string {
+function outputFileBase(relativeDirectory: string, fileName: string, includeParentFolderName: boolean): string {
   const base = baseName(fileName);
   if (!includeParentFolderName) return base;
-  const parent = path.basename(inputRoot);
+  const parent = safeRelativeParts(relativeDirectory).at(-1);
+  if (parent === undefined) return base;
   const prefixed = `${parent}-${base}`;
-  if (!isSafeEntryName(parent) || !isSafeEntryName(prefixed)) {
-    throw new ScanPathError('The input folder name cannot be used in the output path.');
-  }
+  if (!isSafeEntryName(prefixed)) throw new ScanPathError('The image folder name cannot be used in the output filename.');
   return prefixed;
 }
 

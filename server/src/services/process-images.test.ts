@@ -107,18 +107,36 @@ test('writes a resized image, skips a corrupt file, and does not modify the sour
   }
 });
 
-test('prepends the input folder name to output filenames', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-'));
-  const input = path.join(root, 'Saleh');
-  const output = path.join(root, 'output');
+test('prefixes Saleh/01.png with its immediate parent', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-saleh-'));
+  const input = path.join(root, 'Input');
+  const output = path.join(root, 'Output');
   try {
-    await writeSample(path.join(input, '01.png'));
+    await writeSample(path.join(input, 'Saleh', '01.png'));
     const result = await processImages(jobRequest(input, output, { prefix: true }));
     assert.equal(result.summary.succeeded, 1);
     assert.equal(result.summary.outputFiles, 1);
-    assert.equal((await sharp(path.join(output, 'Saleh-01.jpg')).metadata()).format, 'jpeg');
-    await assert.rejects(stat(path.join(output, '01.jpg')));
+    assert.equal((await sharp(path.join(output, 'Saleh', 'Saleh-01.jpg')).metadata()).format, 'jpeg');
+    await assert.rejects(stat(path.join(output, 'Saleh-01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Input-01.jpg')));
     await assert.rejects(stat(path.join(output, 'Saleh', '01.jpg')));
+  } finally {
+    await removeTemp(root);
+  }
+});
+
+test('prefixes Arad/02.png with its immediate parent', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-arad-'));
+  const input = path.join(root, 'Input');
+  const output = path.join(root, 'Output');
+  try {
+    await writeSample(path.join(input, 'Arad', '02.png'));
+    const result = await processImages(jobRequest(input, output, { prefix: true }));
+    assert.equal(result.summary.succeeded, 1);
+    assert.equal(result.summary.outputFiles, 1);
+    assert.equal((await sharp(path.join(output, 'Arad', 'Arad-02.jpg')).metadata()).format, 'jpeg');
+    await assert.rejects(stat(path.join(output, 'Arad', '02.jpg')));
+    await assert.rejects(stat(path.join(output, 'Input-02.jpg')));
   } finally {
     await removeTemp(root);
   }
@@ -137,25 +155,42 @@ test('keeps the original filename when the parent prefix is disabled', async () 
     assert.equal((await sharp(path.join(output, '01.jpg')).metadata()).format, 'jpeg');
     assert.equal((await sharp(path.join(output, 'Portraits', '01.jpg')).metadata()).format, 'jpeg');
     await assert.rejects(stat(path.join(output, 'Saleh-01.jpg')));
-    await assert.rejects(stat(path.join(output, 'Portraits', 'Saleh-01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Portraits', 'Portraits-01.jpg')));
   } finally {
     await removeTemp(root);
   }
 });
 
-test('preserves nested folders while prefixing the input folder name', async () => {
+test('prefixes Portraits/Saleh/01.png with Saleh and keeps both folders', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-nested-'));
-  const input = path.join(root, 'Saleh');
-  const output = path.join(root, 'output');
+  const input = path.join(root, 'Input');
+  const output = path.join(root, 'Output');
   try {
-    await writeSample(path.join(input, 'Portraits', '01.png'));
+    await writeSample(path.join(input, 'Portraits', 'Saleh', '01.png'));
     const result = await processImages(jobRequest(input, output, { prefix: true }));
     assert.equal(result.summary.succeeded, 1);
     assert.equal(result.summary.outputFiles, 1);
-    assert.equal((await sharp(path.join(output, 'Portraits', 'Saleh-01.jpg')).metadata()).format, 'jpeg');
-    await assert.rejects(stat(path.join(output, 'Saleh-01.jpg')));
-    await assert.rejects(stat(path.join(output, 'Portraits', '01.jpg')));
-    await assert.rejects(stat(path.join(output, 'Saleh', 'Portraits', '01.jpg')));
+    assert.equal((await sharp(path.join(output, 'Portraits', 'Saleh', 'Saleh-01.jpg')).metadata()).format, 'jpeg');
+    await assert.rejects(stat(path.join(output, 'Portraits', 'Saleh-01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Portraits', 'Portraits-01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Saleh', 'Saleh-01.jpg')));
+    await assert.rejects(stat(path.join(output, 'Input-01.jpg')));
+  } finally {
+    await removeTemp(root);
+  }
+});
+
+test('does not prefix an image stored directly in the input root', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-root-'));
+  const input = path.join(root, 'Input');
+  const output = path.join(root, 'Output');
+  try {
+    await writeSample(path.join(input, '01.png'));
+    const result = await processImages(jobRequest(input, output, { prefix: true }));
+    assert.equal(result.summary.succeeded, 1);
+    assert.equal(result.summary.outputFiles, 1);
+    assert.equal((await sharp(path.join(output, '01.jpg')).metadata()).format, 'jpeg');
+    await assert.rejects(stat(path.join(output, 'Input-01.jpg')));
   } finally {
     await removeTemp(root);
   }
@@ -163,12 +198,12 @@ test('preserves nested folders while prefixing the input folder name', async () 
 
 test('adds a numeric suffix when prefixed filenames collide', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'image-processor-prefix-collision-'));
-  const input = path.join(root, 'Saleh');
-  const output = path.join(root, 'output');
+  const input = path.join(root, 'Input');
+  const output = path.join(root, 'Output');
   const existing = path.join(output, 'Saleh-01.jpg');
   try {
-    await writeSample(path.join(input, 'one', '01.png'));
-    await writeSample(path.join(input, 'two', '01.png'));
+    await writeSample(path.join(input, 'Saleh', '01.png'));
+    await writeSample(path.join(input, 'Extra', 'Saleh', '01.png'));
     await mkdir(output, { recursive: true });
     await writeFile(existing, 'keep-existing');
     const result = await processImages(jobRequest(input, output, { prefix: true, preserve: false }));
@@ -188,7 +223,7 @@ test('removes partial format files when a later format fails and keeps older fil
   const root = await mkdtemp(path.join(tmpdir(), 'image-processor-partial-'));
   const input = path.join(root, 'Saleh');
   const output = path.join(root, 'output');
-  const existing = path.join(output, 'Saleh-02.jpg');
+  const existing = path.join(output, '02.jpg');
   const kept = path.join(output, 'keep.txt');
   const prototype = sharp.prototype as unknown as { webp: (options?: unknown) => sharp.Sharp };
   const original = prototype.webp;
@@ -213,11 +248,12 @@ test('removes partial format files when a later format fails and keeps older fil
     assert.equal(result.summary.outputFiles, 2);
     assert.equal(result.failures.length, 1);
     assert.equal(result.failures[0]?.relativePath, '02.png');
-    assert.equal((await sharp(path.join(output, 'Saleh-01.jpg')).metadata()).format, 'jpeg');
-    assert.equal((await sharp(path.join(output, 'Saleh-01.webp')).metadata()).format, 'webp');
-    await assert.rejects(stat(path.join(output, 'Saleh-02-2.jpg')));
-    await assert.rejects(stat(path.join(output, 'Saleh-02.webp')));
-    await assert.rejects(stat(path.join(output, 'Saleh-02-2.webp')));
+    assert.equal((await sharp(path.join(output, '01.jpg')).metadata()).format, 'jpeg');
+    assert.equal((await sharp(path.join(output, '01.webp')).metadata()).format, 'webp');
+    await assert.rejects(stat(path.join(output, '02-2.jpg')));
+    await assert.rejects(stat(path.join(output, '02.webp')));
+    await assert.rejects(stat(path.join(output, '02-2.webp')));
+    await assert.rejects(stat(path.join(output, 'Saleh-01.jpg')));
     assert.equal(await readFile(existing, 'utf8'), 'keep-existing');
     assert.equal(await readFile(kept, 'utf8'), 'keep-note');
     assert.equal(webpCalls, 2);
