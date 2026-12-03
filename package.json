@@ -1,0 +1,41 @@
+{
+  "name": "image-processor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local desktop application for batch image resizing and format conversion.",
+  "main": "dist/electron/src/main.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web,electron -c cyan,green,magenta \"npm run dev:server\" \"npm run dev:web\" \"npm run dev:electron\"",
+    "dev:server": "tsx watch --clear-screen=false server/src/index.ts",
+    "dev:web": "next dev --hostname 127.0.0.1 --port 3010",
+    "dev:electron": "npm run build:node && wait-on -t 180000 http-get://127.0.0.1:3010 http-get://127.0.0.1:3847/api/health && electron . --dev",
+    "build:node": "tsc -p tsconfig.node.json",
+    "build:web": "next build",
+    "build": "npm run build:node && npm run build:web",
+    "start": "electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "next": "^16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "concurrently": "^10.1.0",
+    "electron": "^45.6.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "wait-on": "^9.5.1"
+  }
+}

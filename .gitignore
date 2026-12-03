@@ -1,0 +1,8 @@
+node_modules
+dist
+.next
+out
+*.tsbuildinfo
+npm-debug.log*
+.DS_Store
+Thumbs.db
