@@ -1,3 +1,5 @@
+import type { ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
+import { ScanResults } from './ScanResults';
 import { Section } from './Section';
 
 interface FolderSectionProps {
@@ -5,9 +7,24 @@ interface FolderSectionProps {
   outputDir: string | null;
   desktopAvailable: boolean | null;
   browsing: boolean;
-  folderError: string | null;
+  scanning: boolean;
+  starting: boolean;
+  cancelling: boolean;
+  scanDisabled: boolean;
+  dialogError: string | null;
+  inputError: string | null;
+  outputError: string | null;
+  outputExists: boolean | null;
+  scanError: string | null;
+  progress: ScanProgress | null;
+  summary: ScanSummary | null;
+  images: ScanImageRecord[];
+  note: string | null;
+  warnings: string[];
   onBrowseInput: () => void;
   onBrowseOutput: () => void;
+  onScan: () => void;
+  onCancel: () => void;
 }
 
 function FolderField({
@@ -16,6 +33,7 @@ function FolderField({
   idPrefix,
   disabled,
   busy,
+  error,
   onBrowse,
 }: {
   label: string;
@@ -23,6 +41,7 @@ function FolderField({
   idPrefix: string;
   disabled: boolean;
   busy: boolean;
+  error: string | null;
   onBrowse: () => void;
 }) {
   const labelId = `${idPrefix}-folder-label`;
@@ -32,83 +51,121 @@ function FolderField({
       <div className="field-label">
         <span id={labelId}>{label}</span>
         <button type="button" className="button" onClick={onBrowse} disabled={disabled} aria-busy={busy}>
-          Browse
+          {path ? 'Change' : 'Browse'}
         </button>
       </div>
-      <p className={path ? 'path' : 'path empty'} aria-labelledby={labelId} title={path ?? undefined}>
+      <p
+        className={path ? (error ? 'path invalid' : 'path') : 'path empty'}
+        aria-labelledby={labelId}
+        title={path ?? undefined}
+      >
         {path ?? 'No folder selected'}
       </p>
+      {error ? (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
 
-export function FolderSection({
-  inputDir,
-  outputDir,
-  desktopAvailable,
-  browsing,
-  folderError,
-  onBrowseInput,
-  onBrowseOutput,
-}: FolderSectionProps) {
-  const dialogReady = desktopAvailable === true && !browsing;
+export function FolderSection(props: FolderSectionProps) {
+  const dialogReady = props.desktopAvailable === true && !props.browsing && !props.scanning && !props.starting;
+  const percent = scanPercent(props.progress);
 
   return (
     <Section
       step="01"
       title="Folders"
-      description="Choose the images to read and a separate folder for the results. Original files are never modified."
+      description="Choose an input folder and scan it. Original files are never modified, and the output folder is not created by the scan."
     >
       <div className="folder-grid">
         <FolderField
           label="Input folder"
-          path={inputDir}
+          path={props.inputDir}
           idPrefix="input"
           disabled={!dialogReady}
-          busy={browsing}
-          onBrowse={onBrowseInput}
+          busy={props.browsing}
+          error={props.inputError}
+          onBrowse={props.onBrowseInput}
         />
         <FolderField
           label="Output folder"
-          path={outputDir}
+          path={props.outputDir}
           idPrefix="output"
           disabled={!dialogReady}
-          busy={browsing}
-          onBrowse={onBrowseOutput}
+          busy={props.browsing}
+          error={props.outputError}
+          onBrowse={props.onBrowseOutput}
         />
       </div>
 
-      {desktopAvailable === false ? (
+      {props.desktopAvailable === false ? (
         <p className="hint">Folder dialogs are available in the desktop window.</p>
       ) : null}
-      {folderError ? (
+      {props.outputExists === false && !props.outputError ? (
+        <p className="hint">The output folder does not exist yet. Scanning will not create it.</p>
+      ) : null}
+      {props.dialogError ? (
         <p className="error" role="alert">
-          {folderError}
+          {props.dialogError}
         </p>
       ) : null}
 
-      <div className="inventory">
-        <p className="count">
-          <strong>—</strong> images discovered
-        </p>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Image</th>
-                <th scope="col">Dimensions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td colSpan={2} className="empty-row">
-                  No images listed yet
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <div className="actions">
+        <button type="button" className="button primary" onClick={props.onScan} disabled={props.scanDisabled}>
+          {props.scanning || props.starting ? 'Scanning…' : 'Scan Images'}
+        </button>
+        {props.scanning ? (
+          <button type="button" className="button" onClick={props.onCancel} disabled={props.cancelling}>
+            {props.cancelling ? 'Cancelling…' : 'Cancel'}
+          </button>
+        ) : null}
       </div>
+      {props.scanError ? (
+        <p className="error" role="alert">
+          {props.scanError}
+        </p>
+      ) : null}
+
+      {props.scanning && props.progress ? (
+        <div className="progress-block">
+          <div className="progress-head">
+            <span>{props.progress.stage === 'walking' ? 'Searching folders' : 'Reading metadata'}</span>
+            <span>{percent === null ? '…' : `${percent}%`}</span>
+          </div>
+          {percent === null ? (
+            <progress aria-label="Scan progress" />
+          ) : (
+            <progress max={100} value={percent} aria-label="Scan progress" />
+          )}
+          <p className="hint" role="status">
+            {describeProgress(props.progress)}
+          </p>
+        </div>
+      ) : null}
+
+      <ScanResults
+        scanning={props.scanning}
+        progress={props.progress}
+        summary={props.summary}
+        images={props.images}
+        note={props.note}
+        warnings={props.warnings}
+      />
     </Section>
   );
+}
+
+function scanPercent(progress: ScanProgress | null): number | null {
+  if (!progress || progress.stage === 'walking') return null;
+  if (progress.discovered === 0) return 100;
+  return Math.round(((progress.inspected + progress.failed) / progress.discovered) * 100);
+}
+
+function describeProgress(progress: ScanProgress): string {
+  const where = progress.currentDirectory.length > 0 ? progress.currentDirectory : 'the input folder';
+  if (progress.stage === 'walking') return `Searching ${where}. ${progress.discovered} images found.`;
+  return `Reading metadata for ${progress.inspected + progress.failed} of ${progress.discovered} images.`;
 }

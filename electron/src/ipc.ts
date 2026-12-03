@@ -2,9 +2,9 @@ import { dialog, ipcMain, type BrowserWindow, type OpenDialogOptions } from 'ele
 import { SELECT_DIRECTORY_CHANNEL } from '../../shared/ipc';
 
 export function registerIpc(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle(SELECT_DIRECTORY_CHANNEL, async (): Promise<string | null> => {
+  ipcMain.handle(SELECT_DIRECTORY_CHANNEL, async (_event, purpose: unknown): Promise<string | null> => {
     const dialogOptions: OpenDialogOptions = {
-      title: 'Select folder',
+      title: purpose === 'output' ? 'Select output folder' : 'Select input folder',
       buttonLabel: 'Select folder',
       properties: ['openDirectory'],
     };

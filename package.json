@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,web,electron -c cyan,green,magenta \"npm run dev:server\" \"npm run dev:web\" \"npm run dev:electron\"",
+    "dev": "node scripts/dev.mjs",
     "dev:server": "tsx watch --clear-screen=false server/src/index.ts",
     "dev:web": "next dev --hostname 127.0.0.1 --port 3010",
     "dev:electron": "npm run build:node && wait-on -t 180000 http-get://127.0.0.1:3010 http-get://127.0.0.1:3847/api/health && electron . --dev",
@@ -16,7 +16,8 @@
     "build:web": "next build",
     "build": "npm run build:node && npm run build:web",
     "start": "electron .",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "node --import tsx --test server/src/paths.test.ts server/src/services/validate-directories.test.ts server/src/services/scan-images.test.ts server/src/routes/scans.test.ts"
   },
   "dependencies": {
     "cors": "^2.8.6",

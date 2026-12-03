@@ -20,11 +20,11 @@ function track(child: ChildProcess, name: string): void {
   });
 }
 
-function spawnNode(args: string[], name: string): void {
+function spawnNode(args: string[], name: string, env: NodeJS.ProcessEnv = process.env): void {
   track(
     spawn(process.execPath, args, {
       cwd: process.cwd(),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
       stdio: 'inherit',
       windowsHide: true,
     }),
@@ -32,7 +32,7 @@ function spawnNode(args: string[], name: string): void {
   );
 }
 
-export async function startProductionServices(): Promise<void> {
+export async function startProductionServices(apiToken: string): Promise<void> {
   const serverEntry = path.join(__dirname, '../../server/src/index.js');
   const webBuild = path.join(process.cwd(), '.next');
 
@@ -44,7 +44,7 @@ export async function startProductionServices(): Promise<void> {
   }
 
   const nextBin: string = nodeRequire.resolve('next/dist/bin/next');
-  spawnNode([serverEntry], 'API');
+  spawnNode([serverEntry], 'API', { ...process.env, IMAGE_PROCESSOR_TOKEN: apiToken });
   spawnNode([nextBin, 'start', '--hostname', WEB_HOST, '--port', String(WEB_PORT)], 'UI');
 
   await Promise.all([

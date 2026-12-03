@@ -1,16 +1,26 @@
+import type { ScanProgress } from '../shared/scan';
 import type { JobCheck } from '../shared/validate-job';
 import { Section } from './Section';
 
 interface ProgressSectionProps {
   checks: JobCheck[];
+  scanning: boolean;
+  progress: ScanProgress | null;
 }
 
-export function ProgressSection({ checks }: ProgressSectionProps) {
+export function ProgressSection({ checks, scanning, progress }: ProgressSectionProps) {
+  const done = progress ? progress.inspected + progress.failed : 0;
+  const scanText = !scanning || !progress
+    ? 'No scan is running.'
+    : progress.stage === 'walking'
+      ? `Searching folders. ${progress.discovered} images found.`
+      : `Reading metadata ${done} of ${progress.discovered}.`;
+
   return (
     <Section
       step="05"
       title="Progress"
-      description="One failed image will not stop the rest of the batch. Progress will update here while a run is active."
+      description="Scan progress appears here. Image processing is still a separate later step."
     >
       <ul className="checks">
         {checks.map((check) => (
@@ -24,24 +34,19 @@ export function ProgressSection({ checks }: ProgressSectionProps) {
 
       <div className="progress-block">
         <div className="progress-head">
-          <span>Idle</span>
-          <span>0%</span>
+          <span>{scanning ? 'Scanning' : 'Idle'}</span>
+          <span>{scanning && progress?.stage === 'reading' && progress.discovered > 0 ? `${Math.round((done / progress.discovered) * 100)}%` : scanning ? '…' : '0%'}</span>
         </div>
-        <progress max={100} value={0} aria-label="Processing progress" />
-        <p className="hint">No batch is running.</p>
+        <p className="hint" role="status">
+          {scanText}
+        </p>
       </div>
 
-      <button
-        type="button"
-        className="button primary wide"
-        disabled
-        aria-describedby="processing-note"
-        title="Available after scanning and processing are connected"
-      >
+      <button type="button" className="button primary wide" disabled aria-describedby="processing-note">
         Start processing
       </button>
       <p className="hint" id="processing-note">
-        Scanning and processing are not connected yet.
+        Image processing is not connected yet.
       </p>
     </Section>
   );

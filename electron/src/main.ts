@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { app, BrowserWindow, Menu, dialog } from 'electron';
 import path from 'node:path';
 import { API_BASE_URL, WEB_BASE_URL } from '../../shared/constants';
@@ -11,7 +12,7 @@ function isDevMode(): boolean {
 
 let mainWindow: BrowserWindow | null = null;
 
-function createMainWindow(): BrowserWindow {
+function createMainWindow(apiToken: string): BrowserWindow {
   const window = new BrowserWindow({
     width: 1200,
     height: 840,
@@ -27,7 +28,7 @@ function createMainWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
-      additionalArguments: [`--api-base-url=${API_BASE_URL}`],
+      additionalArguments: [`--api-base-url=${API_BASE_URL}`, `--api-token=${apiToken}`],
     },
   });
 
@@ -54,11 +55,15 @@ function createMainWindow(): BrowserWindow {
 }
 
 async function bootstrap(): Promise<void> {
+  const apiToken = isDevMode() ? (process.env.IMAGE_PROCESSOR_TOKEN ?? '') : randomBytes(32).toString('hex');
+  if (apiToken.length === 0) {
+    console.error('[image-processor] IMAGE_PROCESSOR_TOKEN is missing. Folder scans are disabled.');
+  }
   if (!isDevMode()) {
-    await startProductionServices();
+    await startProductionServices(apiToken);
   }
 
-  mainWindow = createMainWindow();
+  mainWindow = createMainWindow(apiToken);
   console.log(`[image-processor] Opening ${WEB_BASE_URL}`);
   await mainWindow.loadURL(WEB_BASE_URL);
 }

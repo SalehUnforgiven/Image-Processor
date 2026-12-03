@@ -25,3 +25,5 @@ export const DEFAULT_WEBP_QUALITY = 80;
 export const DEFAULT_AVIF_QUALITY = 65;
 export const DEFAULT_PNG_COMPRESSION = 6;
 export const DEFAULT_JPEG_BACKGROUND = '#ffffff';
+
+export const SCAN_PAGE_SIZE = 50;

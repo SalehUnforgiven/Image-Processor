@@ -1,26 +1,27 @@
+import { formatBytes, formatDuration } from '../lib/format';
+import type { ScanSummary } from '../shared/scan';
 import { Section } from './Section';
 
 interface ReportSectionProps {
   outputDir: string | null;
+  summary: ScanSummary | null;
+  note: string | null;
 }
 
-const COUNTS = [
-  ['Discovered', '—'],
-  ['Processed', '—'],
-  ['Failed', '—'],
-  ['Skipped', '—'],
-  ['Duration', '—'],
-] as const;
+export function ReportSection({ outputDir, summary, note }: ReportSectionProps) {
+  const rows: Array<[string, string]> = [
+    ['Discovered', summary ? String(summary.discovered) : '—'],
+    ['Inspected', summary ? String(summary.inspected) : '—'],
+    ['Failed', summary ? String(summary.failed) : '—'],
+    ['Unsupported', summary ? String(summary.unsupported) : '—'],
+    ['Source size', summary ? formatBytes(summary.totalBytes) : '—'],
+    ['Duration', summary ? formatDuration(summary.durationMs) : '—'],
+  ];
 
-export function ReportSection({ outputDir }: ReportSectionProps) {
   return (
-    <Section
-      step="06"
-      title="Report"
-      description="Totals, failures, and the output location will be filled in when a batch finishes."
-    >
+    <Section step="06" title="Report" description="Totals from the latest scan. Processing results will be added later.">
       <dl className="stats">
-        {COUNTS.map(([label, value]) => (
+        {rows.map(([label, value]) => (
           <div key={label}>
             <dt>{label}</dt>
             <dd>{value}</dd>
@@ -31,6 +32,7 @@ export function ReportSection({ outputDir }: ReportSectionProps) {
           <dd title={outputDir ?? undefined}>{outputDir ?? 'Not selected'}</dd>
         </div>
       </dl>
+      {note ? <p className="note">{note}</p> : null}
     </Section>
   );
 }

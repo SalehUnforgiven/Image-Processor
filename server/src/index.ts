@@ -1,7 +1,12 @@
 import { createApp } from './app';
 import { serverConfig } from './config';
 
-const app = createApp();
+const token = process.env.IMAGE_PROCESSOR_TOKEN ?? '';
+if (token.length === 0) {
+  console.error('[image-processor] IMAGE_PROCESSOR_TOKEN is missing. Folder scans are disabled.');
+}
+
+const app = createApp({ token });
 
 const server = app.listen(serverConfig.port, serverConfig.host, () => {
   console.log(`[image-processor] API ready at http://${serverConfig.host}:${serverConfig.port}`);

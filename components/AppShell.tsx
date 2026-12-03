@@ -1,9 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { fetchHealth } from '../lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, fetchHealth } from '../lib/api';
+import { cancelScan, checkFolder, createScan, readScanEvents } from '../lib/scans';
 import { createDefaultJobDraft } from '../shared/defaults';
+import type { FolderPurpose } from '../shared/desktop';
 import type { JobDraft, OutputSettings, ResizeSettings } from '../shared/types';
+import type { ScanCompletePayload, ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
 import { assessJobDraft } from '../shared/validate-job';
 import { DimensionsSection } from './DimensionsSection';
 import { FolderSection } from './FolderSection';
@@ -14,12 +17,44 @@ import { StructureSection } from './StructureSection';
 
 type ApiState = { status: 'checking' } | { status: 'online'; version: string } | { status: 'offline' };
 
+interface ScanState {
+  phase: 'idle' | 'scanning' | 'completed' | 'cancelled' | 'error';
+  progress: ScanProgress | null;
+  summary: ScanSummary | null;
+  images: ScanImageRecord[];
+  note: string | null;
+  warnings: string[];
+  error: string | null;
+}
+
+const IDLE_SCAN: ScanState = {
+  phase: 'idle',
+  progress: null,
+  summary: null,
+  images: [],
+  note: null,
+  warnings: [],
+  error: null,
+};
+
 export function AppShell() {
   const [draft, setDraft] = useState<JobDraft>(() => createDefaultJobDraft());
   const [apiState, setApiState] = useState<ApiState>({ status: 'checking' });
   const [desktopAvailable, setDesktopAvailable] = useState<boolean | null>(null);
   const [browsing, setBrowsing] = useState(false);
-  const [folderError, setFolderError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [outputError, setOutputError] = useState<string | null>(null);
+  const [inputReady, setInputReady] = useState(false);
+  const [outputReady, setOutputReady] = useState(true);
+  const [outputExists, setOutputExists] = useState<boolean | null>(null);
+  const [scan, setScan] = useState<ScanState>(IDLE_SCAN);
+  const [starting, setStarting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const scanIdRef = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   useEffect(() => {
     setDesktopAvailable(typeof window.desktop !== 'undefined');
@@ -49,25 +84,100 @@ export function AppShell() {
     return () => {
       cancelled = true;
       window.clearInterval(interval);
+      abortRef.current?.abort();
+      const scanId = scanIdRef.current;
+      if (scanId) void cancelScan(scanId).catch(() => undefined);
     };
   }, []);
 
-  async function browse(target: 'input' | 'output'): Promise<void> {
-    if (!window.desktop || browsing) return;
+  async function browse(target: FolderPurpose): Promise<void> {
+    if (!window.desktop || browsing || scan.phase === 'scanning') return;
     setBrowsing(true);
-    setFolderError(null);
+    setDialogError(null);
     try {
-      const selected = await window.desktop.selectDirectory();
+      const selected = await window.desktop.selectDirectory(target);
       if (!selected) return;
       setDraft((current) =>
         target === 'input' ? { ...current, inputDir: selected } : { ...current, outputDir: selected },
       );
+      if (target === 'input') {
+        setInputError(null);
+        setInputReady(false);
+        setScan(IDLE_SCAN);
+      } else {
+        setOutputError(null);
+        setOutputExists(null);
+        setOutputReady(false);
+        setScan((previous) => ({ ...previous, error: null }));
+      }
+      try {
+        const result = await checkFolder({ role: target, path: selected });
+        if (target === 'input') setInputReady(true);
+        else {
+          setOutputExists(result.exists);
+          setOutputReady(true);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The folder could not be checked.';
+        if (target === 'input') setInputError(message);
+        else setOutputError(message);
+      }
     } catch (error) {
       console.error(error);
-      setFolderError('Could not open the folder dialog.');
+      setDialogError('Could not open the folder dialog.');
     } finally {
       setBrowsing(false);
     }
+  }
+
+  async function startScan(): Promise<void> {
+    const current = draftRef.current;
+    if (!current.inputDir || starting || scan.phase === 'scanning') return;
+    setStarting(true);
+    setCancelling(false);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      const created = await createScan(
+        { inputDir: current.inputDir, outputDir: current.outputDir },
+        controller.signal,
+      );
+      scanIdRef.current = created.scanId;
+      setScan({ ...IDLE_SCAN, phase: 'scanning' });
+      setStarting(false);
+      await readScanEvents(created.scanId, controller.signal, {
+        onProgress: (progress) => {
+          setScan((previous) => ({ ...previous, phase: 'scanning', progress }));
+        },
+        onComplete: (payload) => {
+          setScan(scanFromPayload(payload));
+        },
+        onError: (message) => {
+          setScan({ ...IDLE_SCAN, phase: 'error', error: message });
+        },
+      });
+    } catch (error) {
+      if (isAbort(error)) return;
+      const message = error instanceof Error ? error.message : 'The scan could not be started.';
+      setScan((previous) => ({ ...previous, phase: 'error', error: message }));
+    } finally {
+      scanIdRef.current = null;
+      abortRef.current = null;
+      setStarting(false);
+      setCancelling(false);
+    }
+  }
+
+  function cancelCurrentScan(): void {
+    const scanId = scanIdRef.current;
+    if (!scanId) return;
+    setCancelling(true);
+    void cancelScan(scanId).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404) return;
+      const message = error instanceof ApiError ? error.message : 'Could not cancel the scan.';
+      setScan((previous) => ({ ...previous, error: message }));
+      setCancelling(false);
+    });
   }
 
   function updateResize(resize: ResizeSettings): void {
@@ -78,6 +188,18 @@ export function AppShell() {
     setDraft((current) => ({ ...current, formats }));
   }
 
+  const scanning = scan.phase === 'scanning';
+  const apiOnline = apiState.status === 'online';
+  const scanDisabled =
+    !apiOnline ||
+    browsing ||
+    starting ||
+    scanning ||
+    !draft.inputDir ||
+    !inputReady ||
+    !outputReady ||
+    inputError !== null ||
+    outputError !== null;
   const statusClass =
     apiState.status === 'online' ? 'status online' : apiState.status === 'offline' ? 'status offline' : 'status checking';
   const statusLabel =
@@ -115,13 +237,30 @@ export function AppShell() {
               outputDir={draft.outputDir}
               desktopAvailable={desktopAvailable}
               browsing={browsing}
-              folderError={folderError}
+              scanning={scanning}
+              starting={starting}
+              cancelling={cancelling}
+              scanDisabled={scanDisabled}
+              dialogError={dialogError}
+              inputError={inputError}
+              outputError={outputError}
+              outputExists={outputExists}
+              scanError={scan.error}
+              progress={scan.progress}
+              summary={scan.summary}
+              images={scan.images}
+              note={scan.note}
+              warnings={scan.warnings}
               onBrowseInput={() => {
                 void browse('input');
               }}
               onBrowseOutput={() => {
                 void browse('output');
               }}
+              onScan={() => {
+                void startScan();
+              }}
+              onCancel={cancelCurrentScan}
             />
             <StructureSection
               preserveFolderStructure={draft.preserveFolderStructure}
@@ -137,11 +276,27 @@ export function AppShell() {
             <FormatsSection formats={draft.formats} onChange={updateFormats} />
           </div>
           <aside className="summary">
-            <ProgressSection checks={assessJobDraft(draft)} />
-            <ReportSection outputDir={draft.outputDir} />
+            <ProgressSection checks={assessJobDraft(draft)} scanning={scanning} progress={scan.progress} />
+            <ReportSection outputDir={draft.outputDir} summary={scan.summary} note={scan.note} />
           </aside>
         </div>
       </div>
     </div>
   );
+}
+
+function scanFromPayload(payload: ScanCompletePayload): ScanState {
+  return {
+    phase: payload.status === 'cancelled' ? 'cancelled' : 'completed',
+    progress: null,
+    summary: payload.summary,
+    images: payload.images,
+    note: payload.note,
+    warnings: payload.warnings,
+    error: null,
+  };
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
 }

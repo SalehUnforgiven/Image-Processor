@@ -186,12 +186,37 @@ h2 { font-size: 16px; font-weight: 650; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: white; }
 .button.primary:hover:not(:disabled) { background: var(--accent-strong); }
 .button.wide { width: 100%; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 8px;
+}
+.card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #f7f9fb;
+}
+.card span { display: block; color: var(--muted); font-size: 12px; }
+.card strong { display: block; margin-top: 2px; font-size: 18px; font-variant-numeric: tabular-nums; }
+.note { color: var(--ink); }
+.warnings { margin: 0; padding-left: 18px; color: var(--muted); }
+.path.invalid { border-color: #e3b4b4; background: #fff7f7; }
+.badge { font-weight: 600; }
+.badge.ok { color: var(--ok); }
+.badge.bad { color: #9c2f2f; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .inventory { display: grid; gap: 8px; }
 .count { font-size: 13px; color: var(--muted); }
 .count strong { color: var(--ink); font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
 
-.table-wrap { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.table-wrap { border: 1px solid var(--line); border-radius: 10px; overflow: auto; }
+table { min-width: 720px; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 8px 12px; text-align: left; font-size: 13px; }
 th { background: #f7f9fb; color: var(--muted); font-weight: 600; }
