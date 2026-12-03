@@ -89,7 +89,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
-    registerIpc(() => mainWindow);
+    registerIpc(() => mainWindow, app.getPath('userData'));
 
     void bootstrap().catch((error: unknown) => {
       const message = error instanceof Error ? error.message : 'The application failed to start.';

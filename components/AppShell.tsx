@@ -9,6 +9,7 @@ import type { FolderPurpose } from '../shared/desktop';
 import type { JobDraft, OutputSettings, ResizeSettings } from '../shared/types';
 import type { JobFailure, JobProgress, JobSummary } from '../shared/job';
 import type { ScanCompletePayload, ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
+import { coerceJobDraft, serializeUserSettings } from '../shared/user-settings';
 import { assessJobDraft, canStartProcessing, startProcessingBlocker, type ProcessingReadiness } from '../shared/validate-job';
 import { DimensionsSection } from './DimensionsSection';
 import { FolderSection } from './FolderSection';
@@ -47,6 +48,8 @@ const IDLE_JOB: JobState = {
   failures: [],
 };
 
+const SETTINGS_SAVE_DELAY_MS = 400;
+
 const IDLE_SCAN: ScanState = {
   phase: 'idle',
   progress: null,
@@ -73,16 +76,98 @@ export function AppShell() {
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancellingJob, setCancellingJob] = useState(false);
+  const [settingsReady, setSettingsReady] = useState(false);
   const scanIdRef = useRef<string | null>(null);
   const jobIdRef = useRef<string | null>(null);
   const cancelJobRequestedRef = useRef(false);
   const jobLockRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const draftRef = useRef(draft);
+  const dirtyRef = useRef(false);
+  const settingsReadyRef = useRef(false);
+  const savedSnapshotRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
   draftRef.current = draft;
 
   useEffect(() => {
+    let cancelled = false;
     setDesktopAvailable(typeof window.desktop !== 'undefined');
+
+    async function restore(): Promise<void> {
+      if (typeof window.desktop?.loadSettings !== 'function') {
+        savedSnapshotRef.current = serializeUserSettings(draftRef.current);
+        return;
+      }
+      try {
+        const loaded = coerceJobDraft(await window.desktop.loadSettings());
+        if (cancelled || dirtyRef.current) return;
+        savedSnapshotRef.current = serializeUserSettings(loaded);
+        draftRef.current = loaded;
+        setDraft(loaded);
+        if (loaded.outputDir !== null) setOutputReady(false);
+        void verifyRestoredFolders(loaded, () => !cancelled, {
+          currentPath: (role) => (role === 'input' ? draftRef.current.inputDir : draftRef.current.outputDir),
+          acceptInput: (error) => {
+            setInputError(error);
+            setInputReady(error === null);
+          },
+          acceptOutput: (exists, error) => {
+            setOutputError(error);
+            setOutputExists(exists);
+            setOutputReady(error === null);
+          },
+        });
+      } catch {
+        console.error('[settings] Could not load settings.');
+        savedSnapshotRef.current = serializeUserSettings(draftRef.current);
+      }
+    }
+
+    void restore().finally(() => {
+      if (cancelled) return;
+      settingsReadyRef.current = true;
+      setSettingsReady(true);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!settingsReady || typeof window.desktop?.saveSettings !== 'function') return;
+    const serialized = serializeUserSettings(draft);
+    if (serialized === null || serialized === savedSnapshotRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (saveTimerRef.current === timer) saveTimerRef.current = null;
+      void persistSettings(draft, serialized);
+    }, SETTINGS_SAVE_DELAY_MS);
+    saveTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (saveTimerRef.current === timer) saveTimerRef.current = null;
+    };
+  }, [draft, settingsReady]);
+
+  useEffect(() => {
+    function flush(): void {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (!settingsReadyRef.current || typeof window.desktop?.flushSettings !== 'function') return;
+      const current = draftRef.current;
+      const serialized = serializeUserSettings(current);
+      if (serialized === null || serialized === savedSnapshotRef.current) return;
+      try {
+        if (window.desktop.flushSettings(current)) savedSnapshotRef.current = serialized;
+      } catch {
+        console.error('[settings] Could not save settings.');
+      }
+    }
+
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
   }, []);
 
   useEffect(() => {
@@ -122,7 +207,7 @@ export function AppShell() {
     try {
       const selected = await window.desktop.selectDirectory(target);
       if (!selected) return;
-      setDraft((current) =>
+      editDraft((current) =>
         target === 'input' ? { ...current, inputDir: selected } : { ...current, outputDir: selected },
       );
       if (target === 'input') {
@@ -289,12 +374,29 @@ export function AppShell() {
     });
   }
 
+  function editDraft(update: (current: JobDraft) => JobDraft): void {
+    dirtyRef.current = true;
+    const next = update(draftRef.current);
+    draftRef.current = next;
+    setDraft(next);
+  }
+
   function updateResize(resize: ResizeSettings): void {
-    setDraft((current) => ({ ...current, resize }));
+    editDraft((current) => ({ ...current, resize }));
   }
 
   function updateFormats(formats: OutputSettings): void {
-    setDraft((current) => ({ ...current, formats }));
+    editDraft((current) => ({ ...current, formats }));
+  }
+
+  async function persistSettings(current: JobDraft, serialized: string): Promise<void> {
+    if (typeof window.desktop?.saveSettings !== 'function') return;
+    try {
+      const saved = await window.desktop.saveSettings(current);
+      if (saved) savedSnapshotRef.current = serialized;
+    } catch {
+      console.error('[settings] Could not save settings.');
+    }
   }
 
   const scanning = scan.phase === 'scanning';
@@ -391,10 +493,10 @@ export function AppShell() {
               preserveFolderStructure={draft.preserveFolderStructure}
               includeParentFolderName={draft.includeParentFolderName}
               onPreserveFolderStructureChange={(value) =>
-                setDraft((current) => ({ ...current, preserveFolderStructure: value }))
+                editDraft((current) => ({ ...current, preserveFolderStructure: value }))
               }
               onIncludeParentFolderNameChange={(value) =>
-                setDraft((current) => ({ ...current, includeParentFolderName: value }))
+                editDraft((current) => ({ ...current, includeParentFolderName: value }))
               }
             />
             <DimensionsSection resize={draft.resize} onChange={updateResize} />
@@ -448,4 +550,59 @@ function scanFromPayload(payload: ScanCompletePayload): ScanState {
 
 function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+interface RestoredFolderChecks {
+  currentPath: (role: FolderPurpose) => string | null;
+  acceptInput: (error: string | null) => void;
+  acceptOutput: (exists: boolean | null, error: string | null) => void;
+}
+
+async function verifyRestoredFolders(
+  saved: JobDraft,
+  isActive: () => boolean,
+  checks: RestoredFolderChecks,
+): Promise<void> {
+  await Promise.all([
+    saved.inputDir === null
+      ? Promise.resolve()
+      : verifyRestoredFolder('input', saved.inputDir, isActive, checks),
+    saved.outputDir === null
+      ? Promise.resolve()
+      : verifyRestoredFolder('output', saved.outputDir, isActive, checks),
+  ]);
+}
+
+async function verifyRestoredFolder(
+  role: FolderPurpose,
+  folderPath: string,
+  isActive: () => boolean,
+  checks: RestoredFolderChecks,
+): Promise<void> {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      const result = await checkFolder({ role, path: folderPath });
+      if (!isActive() || checks.currentPath(role) !== folderPath) return;
+      if (role === 'input') checks.acceptInput(null);
+      else checks.acceptOutput(result.exists, null);
+      return;
+    } catch (error) {
+      const unavailable = error instanceof ApiError && error.status === 0;
+      if (unavailable && attempt < 3) {
+        await wait(400);
+        continue;
+      }
+      if (!isActive() || checks.currentPath(role) !== folderPath) return;
+      const message = error instanceof Error ? error.message : 'The folder could not be checked.';
+      if (role === 'input') checks.acceptInput(message);
+      else checks.acceptOutput(null, message);
+      return;
+    }
+  }
 }
