@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, fetchHealth } from '../lib/api';
 import { cancelJob, createJob, readJobEvents } from '../lib/jobs';
 import { cancelScan, checkFolder, createScan, readScanEvents } from '../lib/scans';
@@ -9,6 +9,7 @@ import type { FolderPurpose } from '../shared/desktop';
 import type { JobDraft, OutputSettings, ResizeSettings } from '../shared/types';
 import type { JobFailure, JobProgress, JobSummary } from '../shared/job';
 import type { ScanCompletePayload, ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
+import { resolveTheme, THEME_STORAGE_KEY, type ThemeName } from '../shared/theme';
 import { coerceJobDraft, serializeUserSettings } from '../shared/user-settings';
 import { assessJobDraft, canStartProcessing, startProcessingBlocker, type ProcessingReadiness } from '../shared/validate-job';
 import { DimensionsSection } from './DimensionsSection';
@@ -77,6 +78,7 @@ export function AppShell() {
   const [cancelling, setCancelling] = useState(false);
   const [cancellingJob, setCancellingJob] = useState(false);
   const [settingsReady, setSettingsReady] = useState(false);
+  const [theme, setTheme] = useState<ThemeName>('light');
   const scanIdRef = useRef<string | null>(null);
   const jobIdRef = useRef<string | null>(null);
   const cancelJobRequestedRef = useRef(false);
@@ -88,6 +90,19 @@ export function AppShell() {
   const savedSnapshotRef = useRef<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   draftRef.current = draft;
+
+  useLayoutEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    function apply(): void {
+      const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+      const next = resolveTheme(stored, media.matches);
+      document.documentElement.dataset.theme = next;
+      setTheme(next);
+    }
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -374,6 +389,25 @@ export function AppShell() {
     });
   }
 
+  function chooseTheme(next: ThemeName): void {
+    document.documentElement.dataset.theme = next;
+    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    setTheme(next);
+  }
+
+  function resetSettings(): void {
+    if (browsing || starting || scan.phase === 'scanning' || job.phase === 'running') return;
+    editDraft(() => createDefaultJobDraft());
+    setDialogError(null);
+    setInputError(null);
+    setOutputError(null);
+    setInputReady(false);
+    setOutputReady(true);
+    setOutputExists(null);
+    setScan(IDLE_SCAN);
+    setJob(IDLE_JOB);
+  }
+
   function editDraft(update: (current: JobDraft) => JobDraft): void {
     dirtyRef.current = true;
     const next = update(draftRef.current);
@@ -447,10 +481,38 @@ export function AppShell() {
               <p>Local batch resize and conversion. Original files stay untouched.</p>
             </div>
           </div>
-          <p className={statusClass} role="status">
-            <span className="dot" aria-hidden="true" />
-            {statusLabel}
-          </p>
+          <div className="header-tools">
+            <button
+              type="button"
+              className="button"
+              onClick={resetSettings}
+              disabled={browsing || starting || scanning || processing}
+            >
+              Reset settings
+            </button>
+            <div className="theme-switch" role="group" aria-label="Color theme">
+              <button
+                type="button"
+                className={theme === 'light' ? 'active' : undefined}
+                aria-pressed={theme === 'light'}
+                onClick={() => chooseTheme('light')}
+              >
+                Light
+              </button>
+              <button
+                type="button"
+                className={theme === 'dark' ? 'active' : undefined}
+                aria-pressed={theme === 'dark'}
+                onClick={() => chooseTheme('dark')}
+              >
+                Dark
+              </button>
+            </div>
+            <p className={statusClass} role="status">
+              <span className="dot" aria-hidden="true" />
+              {statusLabel}
+            </p>
+          </div>
         </div>
       </header>
 
