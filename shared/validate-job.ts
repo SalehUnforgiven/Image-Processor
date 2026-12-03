@@ -83,6 +83,10 @@ export interface ProcessingReadiness {
   processing: boolean;
 }
 
+export function processingSettingsAreValid(resize: ResizeSettings, formats: OutputSettings): boolean {
+  return resizeIsValid(resize) && hasEnabledFormat(formats) && enabledFormatsAreValid(formats);
+}
+
 export function canStartProcessing(state: ProcessingReadiness): boolean {
   if (state.processing || state.scanInProgress) return false;
   if (state.scanPhase !== 'completed' || state.inspectedCount < 1) return false;

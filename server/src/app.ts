@@ -2,13 +2,16 @@ import cors from 'cors';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { serverConfig } from './config';
 import { createFolderRouter } from './routes/folders';
+import { createJobRouter } from './routes/jobs';
 import { healthRouter } from './routes/health';
 import { createScanRouter } from './routes/scans';
+import { JobRegistry } from './services/job-registry';
 import { ScanRegistry } from './services/scan-registry';
 
 export function createApp(options: { token: string }): Express {
   const app = express();
   const registry = new ScanRegistry();
+  const jobs = new JobRegistry();
   app.disable('x-powered-by');
   app.use(
     cors({
@@ -21,6 +24,7 @@ export function createApp(options: { token: string }): Express {
   app.use('/api/health', healthRouter);
   app.use('/api/folders', createFolderRouter(options.token));
   app.use('/api/scans', createScanRouter(options.token, registry));
+  app.use('/api/jobs', createJobRouter(options.token, jobs));
   app.use((_request, response) => {
     response.status(404).json({ error: 'Not found' });
   });

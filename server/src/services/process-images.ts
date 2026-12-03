@@ -1,0 +1,252 @@
+import { mkdir, open, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import type { JobFailure, JobProgress, JobRequest, JobSummary } from '../../../shared/job';
+import type { ScanImageRecord } from '../../../shared/scan';
+import { processingSettingsAreValid } from '../../../shared/validate-job';
+import type { OutputFormat, ResizeSettings } from '../../../shared/types';
+import { isSafeEntryName, isSameOrInside } from '../paths';
+import { ScanPathError } from '../scan-errors';
+import { scanImages } from './scan-images';
+import { validateInputDirectory, validateOutputDirectory } from './validate-directories';
+
+const FAILURE_LIMIT = 100;
+
+export interface ProcessImagesResult {
+  status: 'completed' | 'cancelled';
+  summary: JobSummary;
+  failures: JobFailure[];
+  note: string | null;
+}
+
+export interface ProcessImagesOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: JobProgress) => void;
+}
+
+export async function processImages(request: JobRequest, options: ProcessImagesOptions = {}): Promise<ProcessImagesResult> {
+  const startedAt = Date.now();
+  if (!processingSettingsAreValid(request.resize, request.formats)) {
+    throw new ScanPathError('The processing settings are not valid.');
+  }
+  const inputRoot = await validateInputDirectory(request.inputDir);
+  const output = await validateOutputDirectory(request.outputDir);
+  if (isSameOrInside(inputRoot, output.resolved) || isSameOrInside(output.resolved, inputRoot)) {
+    throw new ScanPathError('The output folder must be outside the input folder.');
+  }
+  await mkdir(output.resolved, { recursive: true });
+
+  const discovered = await scanImages(inputRoot, output.resolved, { signal: options.signal });
+  if (options.signal?.aborted) return finish('cancelled', [], 0, 0, 0, startedAt, 0);
+
+  const images = discovered.images.filter((image) => image.status === 'inspected' && image.width !== null && image.height !== null);
+  const failures: JobFailure[] = [];
+  let succeeded = 0;
+  let failed = 0;
+  let outputFiles = 0;
+  let loggedFirst = false;
+  const formats = enabledFormats(request);
+
+  const emit = (currentFile: string): void => {
+    options.onProgress?.({ total: images.length, succeeded, failed, currentFile });
+  };
+  emit('');
+
+  for (const image of images) {
+    if (options.signal?.aborted) {
+      return finish('cancelled', failures, succeeded, failed, outputFiles, startedAt, images.length);
+    }
+    const relativePath = displayPath(image);
+    emit(relativePath);
+    if (!loggedFirst) {
+      console.info('[START:SHARP] processing first image', { file: relativePath, formats });
+      loggedFirst = true;
+    }
+    try {
+      const written = await writeImageFormats(inputRoot, output.resolved, image, request);
+      outputFiles += written;
+      if (written === formats.length) succeeded += 1;
+      else {
+        failed += 1;
+        pushFailure(failures, relativePath);
+      }
+    } catch (error) {
+      failed += 1;
+      pushFailure(failures, relativePath);
+      console.error('[START:ERROR]', {
+        file: relativePath,
+        name: error instanceof Error ? error.name : 'Error',
+      });
+    }
+    console.info('[START:PROGRESS]', { succeeded, failed, total: images.length });
+    emit(relativePath);
+  }
+
+  if (options.signal?.aborted) {
+    return finish('cancelled', failures, succeeded, failed, outputFiles, startedAt, images.length);
+  }
+  return finish('completed', failures, succeeded, failed, outputFiles, startedAt, images.length);
+}
+
+function finish(
+  status: 'completed' | 'cancelled',
+  failures: JobFailure[],
+  succeeded: number,
+  failed: number,
+  outputFiles: number,
+  startedAt: number,
+  total: number,
+): ProcessImagesResult {
+  const summary: JobSummary = {
+    total,
+    succeeded,
+    failed,
+    outputFiles,
+    durationMs: Date.now() - startedAt,
+  };
+  const note = status === 'cancelled' ? 'Processing was cancelled.' : failures.length > FAILURE_LIMIT ? 'Some failures were omitted from the list.' : null;
+  return { status, summary, failures, note };
+}
+
+async function writeImageFormats(
+  inputRoot: string,
+  outputRoot: string,
+  image: ScanImageRecord,
+  request: JobRequest,
+): Promise<number> {
+  const source = sourcePath(inputRoot, image);
+  const directory = outputDirectory(outputRoot, inputRoot, image, request);
+  const base = baseName(image.fileName);
+  const prepared = applyResize(
+    sharp(source, { failOn: 'none', sequentialRead: true, pages: 1, animated: false }).rotate(),
+    request.resize,
+  );
+  let written = 0;
+  for (const format of enabledFormats(request)) {
+    const target = await reserveOutput(directory, base, extensionFor(format));
+    try {
+      const buffer = await encode(prepared.clone(), format, request);
+      await writeFile(target, buffer);
+      written += 1;
+    } catch (error) {
+      await rm(target, { force: true });
+      throw error;
+    }
+  }
+  return written;
+}
+
+function applyResize(image: sharp.Sharp, resize: ResizeSettings): sharp.Sharp {
+  if (resize.mode === 'width') {
+    return image.resize({ width: resize.width, withoutEnlargement: resize.withoutEnlargement });
+  }
+  if (resize.mode === 'height') {
+    return image.resize({ height: resize.height, withoutEnlargement: resize.withoutEnlargement });
+  }
+  return image.resize({
+    width: resize.width,
+    height: resize.height,
+    fit: resize.fit === 'contain' ? 'inside' : resize.fit,
+    withoutEnlargement: resize.withoutEnlargement,
+  });
+}
+
+async function encode(image: sharp.Sharp, format: OutputFormat, request: JobRequest): Promise<Buffer> {
+  if (format === 'jpeg') {
+    const background = parseBackground(request.formats.jpeg.background);
+    if (!background) throw new ScanPathError('The JPEG background color is not valid.');
+    return image.flatten({ background }).jpeg({ quality: request.formats.jpeg.quality }).toBuffer();
+  }
+  if (format === 'webp') return image.webp({ quality: request.formats.webp.quality }).toBuffer();
+  if (format === 'png') return image.png({ compressionLevel: request.formats.png.compressionLevel }).toBuffer();
+  return image.avif({ quality: request.formats.avif.quality }).toBuffer();
+}
+
+function enabledFormats(request: JobRequest): OutputFormat[] {
+  const formats: OutputFormat[] = [];
+  if (request.formats.jpeg.enabled) formats.push('jpeg');
+  if (request.formats.webp.enabled) formats.push('webp');
+  if (request.formats.png.enabled) formats.push('png');
+  if (request.formats.avif.enabled) formats.push('avif');
+  return formats;
+}
+
+function extensionFor(format: OutputFormat): string {
+  if (format === 'jpeg') return '.jpg';
+  if (format === 'webp') return '.webp';
+  if (format === 'png') return '.png';
+  return '.avif';
+}
+
+function sourcePath(root: string, image: ScanImageRecord): string {
+  const directory = safeRelativeParts(image.relativeDirectory);
+  if (!isSafeEntryName(image.fileName)) throw new ScanPathError('An image name is not valid.');
+  const absolute = path.resolve(root, ...directory, image.fileName);
+  if (!isSameOrInside(root, absolute)) throw new ScanPathError('An image path is outside the input folder.');
+  return absolute;
+}
+
+function outputDirectory(outputRoot: string, inputRoot: string, image: ScanImageRecord, request: JobRequest): string {
+  const parts: string[] = [];
+  if (request.includeParentFolderName) {
+    const parent = path.basename(inputRoot);
+    if (!isSafeEntryName(parent)) throw new ScanPathError('The input folder name cannot be used in the output path.');
+    parts.push(parent);
+  }
+  if (request.preserveFolderStructure) parts.push(...safeRelativeParts(image.relativeDirectory));
+  const directory = path.resolve(outputRoot, ...parts);
+  if (!isSameOrInside(outputRoot, directory)) throw new ScanPathError('The output path is not valid.');
+  return directory;
+}
+
+function safeRelativeParts(relativeDirectory: string): string[] {
+  if (relativeDirectory.length === 0) return [];
+  const parts = relativeDirectory.split('/');
+  if (parts.some((part) => !isSafeEntryName(part))) throw new ScanPathError('An image folder is not valid.');
+  return parts;
+}
+
+function baseName(fileName: string): string {
+  const extension = path.extname(fileName);
+  const base = extension.length > 0 ? fileName.slice(0, -extension.length) : fileName;
+  return base.length > 0 ? base : fileName;
+}
+
+async function reserveOutput(directory: string, base: string, extension: string): Promise<string> {
+  await mkdir(directory, { recursive: true });
+  for (let suffix = 1; suffix < 10000; suffix += 1) {
+    const name = suffix === 1 ? `${base}${extension}` : `${base}-${suffix}${extension}`;
+    if (!isSafeEntryName(name)) continue;
+    const target = path.resolve(directory, name);
+    if (!isSameOrInside(directory, target)) continue;
+    try {
+      const handle = await open(target, 'wx');
+      await handle.close();
+      return target;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw error;
+    }
+  }
+  throw new ScanPathError('An output filename could not be reserved.');
+}
+
+function parseBackground(value: string): { r: number; g: number; b: number } | null {
+  const match = /^#([0-9a-fA-F]{6})$/.exec(value);
+  const hex = match?.[1];
+  if (!hex) return null;
+  return {
+    r: Number.parseInt(hex.slice(0, 2), 16),
+    g: Number.parseInt(hex.slice(2, 4), 16),
+    b: Number.parseInt(hex.slice(4, 6), 16),
+  };
+}
+
+function displayPath(image: ScanImageRecord): string {
+  return image.relativeDirectory.length > 0 ? `${image.relativeDirectory}/${image.fileName}` : image.fileName;
+}
+
+function pushFailure(failures: JobFailure[], relativePath: string): void {
+  if (failures.length >= FAILURE_LIMIT) return;
+  failures.push({ relativePath, error: 'The image could not be processed.' });
+}

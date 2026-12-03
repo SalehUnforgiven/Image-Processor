@@ -10,6 +10,7 @@ interface FolderSectionProps {
   browsing: boolean;
   scanning: boolean;
   starting: boolean;
+  processing: boolean;
   cancelling: boolean;
   scanDisabled: boolean;
   dialogError: string | null;
@@ -73,7 +74,7 @@ function FolderField({
 }
 
 export function FolderSection(props: FolderSectionProps) {
-  const dialogReady = props.desktopAvailable === true && !props.browsing && !props.scanning && !props.starting;
+  const dialogReady = props.desktopAvailable === true && !props.browsing && !props.scanning && !props.starting && !props.processing;
   const percent = scanPercent(props.progress);
 
   return (

@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, fetchHealth } from '../lib/api';
+import { createJob, readJobEvents } from '../lib/jobs';
 import { cancelScan, checkFolder, createScan, readScanEvents } from '../lib/scans';
 import { createDefaultJobDraft } from '../shared/defaults';
 import type { FolderPurpose } from '../shared/desktop';
 import type { JobDraft, OutputSettings, ResizeSettings } from '../shared/types';
+import type { JobFailure, JobProgress, JobSummary } from '../shared/job';
 import type { ScanCompletePayload, ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
 import { assessJobDraft, canStartProcessing, startProcessingBlocker, type ProcessingReadiness } from '../shared/validate-job';
 import { DimensionsSection } from './DimensionsSection';
@@ -26,6 +28,22 @@ interface ScanState {
   warnings: string[];
   error: string | null;
 }
+
+interface JobState {
+  phase: 'idle' | 'running' | 'completed' | 'cancelled' | 'error';
+  progress: JobProgress | null;
+  summary: JobSummary | null;
+  error: string | null;
+  failures: JobFailure[];
+}
+
+const IDLE_JOB: JobState = {
+  phase: 'idle',
+  progress: null,
+  summary: null,
+  error: null,
+  failures: [],
+};
 
 const IDLE_SCAN: ScanState = {
   phase: 'idle',
@@ -49,9 +67,11 @@ export function AppShell() {
   const [outputReady, setOutputReady] = useState(true);
   const [outputExists, setOutputExists] = useState<boolean | null>(null);
   const [scan, setScan] = useState<ScanState>(IDLE_SCAN);
+  const [job, setJob] = useState<JobState>(IDLE_JOB);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const scanIdRef = useRef<string | null>(null);
+  const jobLockRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -104,11 +124,13 @@ export function AppShell() {
         setInputError(null);
         setInputReady(false);
         setScan(IDLE_SCAN);
+        setJob(IDLE_JOB);
       } else {
         setOutputError(null);
         setOutputExists(null);
         setOutputReady(false);
         setScan((previous) => ({ ...previous, error: null }));
+        setJob(IDLE_JOB);
       }
       try {
         const result = await checkFolder({ role: target, path: selected });
@@ -180,6 +202,61 @@ export function AppShell() {
     });
   }
 
+  async function startJob(): Promise<void> {
+    console.info('[START:CLICK]');
+    if (jobLockRef.current || job.phase === 'running' || !canStart) {
+      console.info('[START:VALIDATION]', { accepted: false });
+      return;
+    }
+    const current = draftRef.current;
+    if (!current.inputDir || !current.outputDir) {
+      console.info('[START:VALIDATION]', { accepted: false });
+      return;
+    }
+    jobLockRef.current = true;
+    console.info('[START:VALIDATION]', { accepted: true, inspected: scan.summary?.inspected ?? 0 });
+    setJob({
+      phase: 'running',
+      progress: {
+        total: scan.summary?.inspected ?? 0,
+        succeeded: 0,
+        failed: 0,
+        currentFile: '',
+      },
+      summary: null,
+      error: null,
+      failures: [],
+    });
+    try {
+      const created = await createJob(current);
+      console.info('[START:API]', { status: 202, jobId: created.jobId });
+      await readJobEvents(created.jobId, new AbortController().signal, {
+        onProgress: (progress) => {
+          setJob((previous) => ({ ...previous, phase: 'running', progress }));
+        },
+        onComplete: (payload) => {
+          setJob({
+            phase: payload.status === 'cancelled' ? 'cancelled' : 'completed',
+            progress: null,
+            summary: payload.summary,
+            error: null,
+            failures: payload.failures,
+          });
+        },
+        onError: (message) => {
+          console.error('[START:ERROR]', message);
+          setJob((previous) => ({ ...previous, phase: 'error', error: message }));
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Processing could not be started.';
+      console.error('[START:ERROR]', message);
+      setJob((previous) => ({ ...previous, phase: 'error', error: message }));
+    } finally {
+      jobLockRef.current = false;
+    }
+  }
+
   function updateResize(resize: ResizeSettings): void {
     setDraft((current) => ({ ...current, resize }));
   }
@@ -199,14 +276,16 @@ export function AppShell() {
     scanPhase: scan.phase,
     inspectedCount: scan.summary?.inspected ?? 0,
     scanInProgress: scanning || starting,
-    processing: false,
+    processing: job.phase === 'running',
   };
   const canStart = canStartProcessing(readiness);
+  const processing = job.phase === 'running';
   const scanDisabled =
     !apiOnline ||
     browsing ||
     starting ||
     scanning ||
+    processing ||
     !draft.inputDir ||
     !inputReady ||
     !outputReady ||
@@ -251,6 +330,7 @@ export function AppShell() {
               browsing={browsing}
               scanning={scanning}
               starting={starting}
+              processing={processing}
               cancelling={cancelling}
               scanDisabled={scanDisabled}
               dialogError={dialogError}
@@ -295,8 +375,22 @@ export function AppShell() {
               progress={scan.progress}
               canStart={canStart}
               startBlocker={startProcessingBlocker(readiness)}
+              processing={processing}
+              jobProgress={job.progress}
+              jobSummary={job.summary}
+              jobError={job.error}
+              jobFailures={job.failures}
+              onStart={() => {
+                void startJob();
+              }}
             />
-            <ReportSection outputDir={draft.outputDir} summary={scan.summary} note={scan.note} />
+            <ReportSection
+              outputDir={draft.outputDir}
+              summary={scan.summary}
+              note={job.summary ? null : scan.note}
+              job={job.summary}
+              jobError={job.error}
+            />
           </aside>
         </div>
       </div>
