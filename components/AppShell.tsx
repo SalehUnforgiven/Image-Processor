@@ -261,6 +261,7 @@ export function AppShell() {
               progress={scan.progress}
               summary={scan.summary}
               images={scan.images}
+              resize={draft.resize}
               note={scan.note}
               warnings={scan.warnings}
               onBrowseInput={() => {

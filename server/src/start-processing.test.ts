@@ -107,6 +107,19 @@ test('disables Start for overlapping folders, invalid settings, or a running job
   assert.equal(canStartProcessing(badSize), false);
   assert.equal(startProcessingBlocker(badSize), 'Dimensions are within range');
 
+  for (const width of [Number.NaN, -4, 1.5, 16001]) {
+    const invalid = readyState();
+    invalid.draft.resize.mode = 'fixed';
+    invalid.draft.resize.width = width;
+    assert.equal(canStartProcessing(invalid), false);
+  }
+
+  const heightOnly = readyState();
+  heightOnly.draft.resize.mode = 'height';
+  heightOnly.draft.resize.width = Number.NaN;
+  heightOnly.draft.resize.height = 1080;
+  assert.equal(canStartProcessing(heightOnly), true);
+
   const running = readyState();
   running.processing = true;
   assert.equal(canStartProcessing(running), false);

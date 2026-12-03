@@ -1,4 +1,5 @@
 import type { ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
+import type { ResizeSettings } from '../shared/types';
 import { ScanResults } from './ScanResults';
 import { Section } from './Section';
 
@@ -19,6 +20,7 @@ interface FolderSectionProps {
   progress: ScanProgress | null;
   summary: ScanSummary | null;
   images: ScanImageRecord[];
+  resize: ResizeSettings;
   note: string | null;
   warnings: string[];
   onBrowseInput: () => void;
@@ -151,6 +153,7 @@ export function FolderSection(props: FolderSectionProps) {
         progress={props.progress}
         summary={props.summary}
         images={props.images}
+        resize={props.resize}
         note={props.note}
         warnings={props.warnings}
       />

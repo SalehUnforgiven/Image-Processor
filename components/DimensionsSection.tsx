@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { DIMENSION_MAX, DIMENSION_MIN } from '../shared/constants';
 import type { FitMode, ResizeMode, ResizeSettings } from '../shared/types';
 import { Section } from './Section';
@@ -14,7 +15,7 @@ const RESIZE_MODES: Array<{ id: ResizeMode; title: string; detail: string }> = [
 ];
 
 const FIT_MODES: Array<{ id: FitMode; title: string; detail: string }> = [
-  { id: 'contain', title: 'Contain', detail: 'Show the entire image inside the frame.' },
+  { id: 'contain', title: 'Contain', detail: 'Fit the whole image inside the frame.' },
   { id: 'cover', title: 'Cover', detail: 'Fill the frame and crop the excess.' },
   { id: 'fill', title: 'Fill', detail: 'Stretch to the exact width and height.' },
 ];
@@ -31,7 +32,7 @@ export function DimensionsSection({ resize, onChange }: DimensionsSectionProps) 
     <Section
       step="03"
       title="Dimensions"
-      description="Width only is the default. Contain is the default when both sides are fixed, so the whole image stays visible."
+      description="Choose how scanned images will be resized. The output column uses each image's scanned width and height."
     >
       <fieldset className="plain">
         <legend>Resize mode</legend>
@@ -56,46 +57,20 @@ export function DimensionsSection({ resize, onChange }: DimensionsSectionProps) 
 
       <div className="folder-grid">
         {resize.mode !== 'height' ? (
-          <label className="field" htmlFor="resize-width">
-            <span>Width</span>
-            <span className="unit">
-              <input
-                id="resize-width"
-                type="number"
-                min={DIMENSION_MIN}
-                max={DIMENSION_MAX}
-                step={1}
-                value={resize.width}
-                onChange={(event) => {
-                  const next = readDimension(event.target.value);
-                  if (next === null) return;
-                  onChange({ ...resize, width: next });
-                }}
-              />
-              <em>px</em>
-            </span>
-          </label>
+          <DimensionField
+            id="resize-width"
+            label="Width"
+            value={resize.width}
+            onValue={(width) => onChange({ ...resize, width })}
+          />
         ) : null}
         {resize.mode !== 'width' ? (
-          <label className="field" htmlFor="resize-height">
-            <span>Height</span>
-            <span className="unit">
-              <input
-                id="resize-height"
-                type="number"
-                min={DIMENSION_MIN}
-                max={DIMENSION_MAX}
-                step={1}
-                value={resize.height}
-                onChange={(event) => {
-                  const next = readDimension(event.target.value);
-                  if (next === null) return;
-                  onChange({ ...resize, height: next });
-                }}
-              />
-              <em>px</em>
-            </span>
-          </label>
+          <DimensionField
+            id="resize-height"
+            label="Height"
+            value={resize.height}
+            onValue={(height) => onChange({ ...resize, height })}
+          />
         ) : null}
       </div>
 
@@ -127,14 +102,72 @@ export function DimensionsSection({ resize, onChange }: DimensionsSectionProps) 
       <label className="checkline">
         <input
           type="checkbox"
-          checked={resize.withoutEnlargement}
-          onChange={(event) => onChange({ ...resize, withoutEnlargement: event.target.checked })}
+          checked={!resize.withoutEnlargement}
+          onChange={(event) => onChange({ ...resize, withoutEnlargement: !event.target.checked })}
         />
         <span>
-          <strong>Do not enlarge smaller images</strong>
-          <small>Images already within the target size stay at their original pixel size.</small>
+          <strong>Allow upscaling</strong>
+          <small>Off by default. Smaller images keep their original pixel size.</small>
         </span>
       </label>
     </Section>
+  );
+}
+
+function DimensionField({
+  id,
+  label,
+  value,
+  onValue,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  onValue: (next: number) => void;
+}) {
+  const [text, setText] = useState(() => (Number.isInteger(value) ? String(value) : ''));
+  const [error, setError] = useState<string | null>(null);
+  const errorId = `${id}-error`;
+
+  useEffect(() => {
+    if (Number.isInteger(value)) {
+      setText(String(value));
+      setError(null);
+    }
+  }, [value]);
+
+  return (
+    <label className="field" htmlFor={id}>
+      <span>{label}</span>
+      <span className="unit">
+        <input
+          id={id}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          value={text}
+          aria-invalid={error !== null}
+          aria-describedby={error ? errorId : undefined}
+          onChange={(event) => {
+            const nextText = event.target.value;
+            setText(nextText);
+            const next = readDimension(nextText);
+            if (next === null) {
+              setError(`Enter a whole number from ${DIMENSION_MIN} to ${DIMENSION_MAX}.`);
+              onValue(Number.NaN);
+              return;
+            }
+            setError(null);
+            onValue(next);
+          }}
+        />
+        <em>px</em>
+      </span>
+      {error ? (
+        <p className="error" id={errorId} role="alert">
+          {error}
+        </p>
+      ) : null}
+    </label>
   );
 }

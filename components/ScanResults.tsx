@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
-import { formatBytes } from '../lib/format';
+import { formatBytes, formatDimension } from '../lib/format';
 import { SCAN_PAGE_SIZE } from '../shared/constants';
+import { previewOutputSize } from '../shared/resize-preview';
 import { formatLabel, type ScanImageRecord, type ScanProgress, type ScanSummary } from '../shared/scan';
+import type { ResizeSettings } from '../shared/types';
 
 interface ScanResultsProps {
   scanning: boolean;
   progress: ScanProgress | null;
   summary: ScanSummary | null;
   images: ScanImageRecord[];
+  resize: ResizeSettings;
   note: string | null;
   warnings: string[];
 }
@@ -17,6 +20,7 @@ export function ScanResults({
   progress,
   summary,
   images,
+  resize,
   note,
   warnings,
 }: ScanResultsProps) {
@@ -67,6 +71,7 @@ export function ScanResults({
               <th scope="col">Format</th>
               <th scope="col" className="num">Width</th>
               <th scope="col" className="num">Height</th>
+              <th scope="col" className="num">Output</th>
               <th scope="col" className="num">File size</th>
               <th scope="col">Status</th>
             </tr>
@@ -74,7 +79,7 @@ export function ScanResults({
           <tbody>
             {visible.length === 0 ? (
               <tr>
-                <td colSpan={7} className="empty-row">
+                <td colSpan={8} className="empty-row">
                   {emptyMessage}
                 </td>
               </tr>
@@ -90,6 +95,7 @@ export function ScanResults({
                   <td>{formatLabel(image.format, image.extension)}</td>
                   <td className="num">{image.width ?? '—'}</td>
                   <td className="num">{image.height ?? '—'}</td>
+                  <td className="num">{outputSize(image, resize)}</td>
                   <td className="num">{formatBytes(image.fileSize)}</td>
                   <td>
                     <span className={image.status === 'inspected' ? 'badge ok' : 'badge bad'} title={image.error ?? undefined}>
@@ -122,6 +128,13 @@ export function ScanResults({
       ) : null}
     </div>
   );
+}
+
+function outputSize(image: ScanImageRecord, resize: ResizeSettings): string {
+  if (image.width === null || image.height === null) return '—';
+  const preview = previewOutputSize(image.width, image.height, resize);
+  if (!preview) return '—';
+  return formatDimension(preview.width, preview.height);
 }
 
 function countText(value: number | null | undefined): string {
