@@ -17,7 +17,7 @@
     "build": "npm run build:node && npm run build:web",
     "start": "electron .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
-    "test": "node --import tsx --test server/src/paths.test.ts server/src/services/validate-directories.test.ts server/src/services/scan-images.test.ts server/src/routes/scans.test.ts server/src/start-processing.test.ts server/src/resize-preview.test.ts server/src/services/process-images.test.ts server/src/services/process-output.test.ts server/src/routes/jobs.test.ts"
+    "test": "node --import tsx --test server/src/paths.test.ts server/src/services/validate-directories.test.ts server/src/services/scan-images.test.ts server/src/routes/scans.test.ts server/src/start-processing.test.ts server/src/resize-preview.test.ts server/src/services/process-images.test.ts server/src/services/process-output.test.ts server/src/services/job-control.test.ts server/src/routes/jobs.test.ts server/src/routes/lifecycle.test.ts"
   },
   "dependencies": {
     "cors": "^2.8.6",

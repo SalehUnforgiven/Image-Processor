@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, fetchHealth } from '../lib/api';
-import { createJob, readJobEvents } from '../lib/jobs';
+import { cancelJob, createJob, readJobEvents } from '../lib/jobs';
 import { cancelScan, checkFolder, createScan, readScanEvents } from '../lib/scans';
 import { createDefaultJobDraft } from '../shared/defaults';
 import type { FolderPurpose } from '../shared/desktop';
@@ -33,6 +33,7 @@ interface JobState {
   phase: 'idle' | 'running' | 'completed' | 'cancelled' | 'error';
   progress: JobProgress | null;
   summary: JobSummary | null;
+  note: string | null;
   error: string | null;
   failures: JobFailure[];
 }
@@ -41,6 +42,7 @@ const IDLE_JOB: JobState = {
   phase: 'idle',
   progress: null,
   summary: null,
+  note: null,
   error: null,
   failures: [],
 };
@@ -70,7 +72,10 @@ export function AppShell() {
   const [job, setJob] = useState<JobState>(IDLE_JOB);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [cancellingJob, setCancellingJob] = useState(false);
   const scanIdRef = useRef<string | null>(null);
+  const jobIdRef = useRef<string | null>(null);
+  const cancelJobRequestedRef = useRef(false);
   const jobLockRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const draftRef = useRef(draft);
@@ -215,6 +220,9 @@ export function AppShell() {
     }
     jobLockRef.current = true;
     console.info('[START:VALIDATION]', { accepted: true, inspected: scan.summary?.inspected ?? 0 });
+    cancelJobRequestedRef.current = false;
+    jobIdRef.current = null;
+    setCancellingJob(false);
     setJob({
       phase: 'running',
       progress: {
@@ -224,12 +232,15 @@ export function AppShell() {
         currentFile: '',
       },
       summary: null,
+      note: null,
       error: null,
       failures: [],
     });
     try {
       const created = await createJob(current);
+      jobIdRef.current = created.jobId;
       console.info('[START:API]', { status: 202, jobId: created.jobId });
+      if (cancelJobRequestedRef.current) void requestJobCancel(created.jobId);
       await readJobEvents(created.jobId, new AbortController().signal, {
         onProgress: (progress) => {
           setJob((previous) => ({ ...previous, phase: 'running', progress }));
@@ -239,6 +250,7 @@ export function AppShell() {
             phase: payload.status === 'cancelled' ? 'cancelled' : 'completed',
             progress: null,
             summary: payload.summary,
+            note: payload.note,
             error: null,
             failures: payload.failures,
           });
@@ -254,7 +266,27 @@ export function AppShell() {
       setJob((previous) => ({ ...previous, phase: 'error', error: message }));
     } finally {
       jobLockRef.current = false;
+      jobIdRef.current = null;
+      cancelJobRequestedRef.current = false;
+      setCancellingJob(false);
     }
+  }
+
+  function cancelCurrentJob(): void {
+    cancelJobRequestedRef.current = true;
+    setCancellingJob(true);
+    const jobId = jobIdRef.current;
+    if (!jobId) return;
+    void requestJobCancel(jobId);
+  }
+
+  function requestJobCancel(jobId: string): void {
+    void cancelJob(jobId).catch((error: unknown) => {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) return;
+      const message = error instanceof ApiError ? error.message : 'Could not cancel processing.';
+      setJob((previous) => ({ ...previous, error: message }));
+      setCancellingJob(false);
+    });
   }
 
   function updateResize(resize: ResizeSettings): void {
@@ -380,15 +412,19 @@ export function AppShell() {
               jobSummary={job.summary}
               jobError={job.error}
               jobFailures={job.failures}
+              jobPhase={job.phase}
+              cancelling={cancellingJob}
               onStart={() => {
                 void startJob();
               }}
+              onCancel={cancelCurrentJob}
             />
             <ReportSection
               outputDir={draft.outputDir}
               summary={scan.summary}
-              note={job.summary ? null : scan.note}
+              note={job.note ?? (job.summary ? null : scan.note)}
               job={job.summary}
+              jobPhase={job.phase}
               jobError={job.error}
             />
           </aside>

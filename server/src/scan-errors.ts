@@ -6,8 +6,8 @@ export class ScanPathError extends Error {
 }
 
 export class ScanBusyError extends Error {
-  constructor() {
-    super('A scan is already running.');
+  constructor(message = 'A scan is already running.') {
+    super(message);
     this.name = 'ScanBusyError';
   }
 }

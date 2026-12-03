@@ -1,4 +1,6 @@
-import { mkdir, open, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { JobFailure, JobProgress, JobRequest, JobSummary } from '../../../shared/job';
@@ -34,7 +36,7 @@ export async function processImages(request: JobRequest, options: ProcessImagesO
   if (isSameOrInside(inputRoot, output.resolved) || isSameOrInside(output.resolved, inputRoot)) {
     throw new ScanPathError('The output folder must be outside the input folder.');
   }
-  await mkdir(output.resolved, { recursive: true });
+  await fs.mkdir(output.resolved, { recursive: true });
 
   const discovered = await scanImages(inputRoot, output.resolved, { signal: options.signal });
   if (options.signal?.aborted) return finish('cancelled', [], 0, 0, 0, startedAt, 0);
@@ -63,10 +65,13 @@ export async function processImages(request: JobRequest, options: ProcessImagesO
       loggedFirst = true;
     }
     try {
-      const written = await writeImageFormats(inputRoot, output.resolved, image, request);
+      const written = await writeImageFormats(inputRoot, output.resolved, image, request, options.signal);
       outputFiles += written;
       succeeded += 1;
     } catch (error) {
+      if (isCancelled(error, options.signal)) {
+        return finish('cancelled', failures, succeeded, failed, outputFiles, startedAt, images.length);
+      }
       failed += 1;
       pushFailure(failures, relativePath);
       console.error('[START:ERROR]', {
@@ -104,15 +109,34 @@ function finish(
   return { status, summary, failures, note };
 }
 
+class ProcessingCancelled extends Error {
+  constructor() {
+    super('Processing was cancelled.');
+    this.name = 'ProcessingCancelled';
+  }
+}
+
+function ensureActive(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ProcessingCancelled();
+}
+
+function isCancelled(error: unknown, signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true || error instanceof ProcessingCancelled;
+}
+
 async function writeImageFormats(
   inputRoot: string,
   outputRoot: string,
   image: ScanImageRecord,
   request: JobRequest,
+  signal: AbortSignal | undefined,
 ): Promise<number> {
+  ensureActive(signal);
   const source = sourcePath(inputRoot, image);
   const directory = outputDirectory(outputRoot, image, request);
   const base = outputFileBase(image.relativeDirectory, image.fileName, request.includeParentFolderName);
+  // Sharp's encode call runs to completion. Cancellation is observed before the
+  // next format or image, and any files from this image are removed.
   const prepared = applyResize(
     sharp(source, { failOn: 'none', sequentialRead: true, pages: 1, animated: false }).rotate(),
     request.resize,
@@ -120,10 +144,11 @@ async function writeImageFormats(
   const created: string[] = [];
   try {
     for (const format of enabledFormats(request)) {
-      const target = await reserveOutput(directory, base, extensionFor(format));
-      created.push(target);
+      ensureActive(signal);
       const buffer = await encode(prepared.clone(), format, request);
-      await writeFile(target, buffer);
+      ensureActive(signal);
+      const target = await publishOutput(directory, base, extensionFor(format), buffer);
+      created.push(target);
     }
     return created.length;
   } catch (error) {
@@ -132,13 +157,17 @@ async function writeImageFormats(
   }
 }
 
+async function removeOne(target: string): Promise<void> {
+  await removeCreated([target]);
+}
+
 async function removeCreated(created: string[]): Promise<void> {
   for (const target of created) {
     let removed = false;
     let lastError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
-        await rm(target, { force: true });
+        await fs.rm(target, { force: true });
         removed = true;
         break;
       } catch (error) {
@@ -234,23 +263,44 @@ function baseName(fileName: string): string {
   return base.length > 0 ? base : fileName;
 }
 
-async function reserveOutput(directory: string, base: string, extension: string): Promise<string> {
-  await mkdir(directory, { recursive: true });
+async function publishOutput(directory: string, base: string, extension: string, data: Buffer): Promise<string> {
+  await fs.mkdir(directory, { recursive: true });
   for (let suffix = 1; suffix < 10000; suffix += 1) {
     const name = suffix === 1 ? `${base}${extension}` : `${base}-${suffix}${extension}`;
     if (!isSafeEntryName(name)) continue;
     const target = path.resolve(directory, name);
     if (!isSameOrInside(directory, target)) continue;
-    try {
-      const handle = await open(target, 'wx');
-      await handle.close();
-      return target;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
-      throw error;
-    }
+    const tempName = `.${name}.${randomUUID()}.partial`;
+    if (!isSafeEntryName(tempName)) continue;
+    const temp = path.resolve(directory, tempName);
+    if (!isSameOrInside(directory, temp)) continue;
+    const linked = await writeTempAndLink(temp, target, data);
+    if (linked) return target;
   }
   throw new ScanPathError('An output filename could not be reserved.');
+}
+
+async function writeTempAndLink(temp: string, target: string, data: Buffer): Promise<boolean> {
+  let handle: FileHandle | undefined;
+  try {
+    handle = await fs.open(temp, 'wx');
+    await handle.writeFile(data);
+    await handle.close();
+    handle = undefined;
+  } catch (error) {
+    await handle?.close().catch(() => undefined);
+    if (handle) await removeOne(temp);
+    throw error;
+  }
+  try {
+    await fs.link(temp, target);
+  } catch (error) {
+    await removeOne(temp);
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  }
+  await removeOne(temp);
+  return true;
 }
 
 function parseBackground(value: string): { r: number; g: number; b: number } | null {

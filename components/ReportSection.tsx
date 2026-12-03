@@ -8,10 +8,11 @@ interface ReportSectionProps {
   summary: ScanSummary | null;
   note: string | null;
   job: JobSummary | null;
+  jobPhase: 'idle' | 'running' | 'completed' | 'cancelled' | 'error';
   jobError: string | null;
 }
 
-export function ReportSection({ outputDir, summary, note, job, jobError }: ReportSectionProps) {
+export function ReportSection({ outputDir, summary, note, job, jobPhase, jobError }: ReportSectionProps) {
   const rows: Array<[string, string]> = job
     ? [
         ['Processed', String(job.total)],
@@ -33,7 +34,15 @@ export function ReportSection({ outputDir, summary, note, job, jobError }: Repor
     <Section
       step="06"
       title="Report"
-      description={job ? 'Results from the latest processing job.' : 'Totals from the latest scan. Start processing to write resized images.'}
+      description={
+        jobPhase === 'cancelled'
+          ? 'Processing was cancelled. Images that had already finished were kept.'
+          : jobPhase === 'error'
+            ? 'Processing failed before it could finish.'
+            : job
+              ? 'Results from the latest processing job.'
+              : 'Totals from the latest scan. Start processing to write resized images.'
+      }
     >
       <dl className="stats">
         {rows.map(([label, value]) => (

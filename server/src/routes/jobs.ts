@@ -37,6 +37,19 @@ export function createJobRouter(token: string, registry: JobRegistry): Router {
     }
   });
 
+  router.post('/:id/cancel', (request, response) => {
+    const id = readJobId(request.params.id);
+    if (!id) {
+      response.status(400).json({ error: 'The job id is not valid.' });
+      return;
+    }
+    if (!registry.cancel(id)) {
+      response.status(404).json({ error: 'Job not found.' });
+      return;
+    }
+    response.json({ ok: true });
+  });
+
   router.get('/:id/events', (request, response) => {
     const id = readJobId(request.params.id);
     if (!id) {

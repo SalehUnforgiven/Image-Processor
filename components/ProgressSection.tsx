@@ -14,7 +14,10 @@ interface ProgressSectionProps {
   jobSummary: JobSummary | null;
   jobError: string | null;
   jobFailures: JobFailure[];
+  jobPhase: 'idle' | 'running' | 'completed' | 'cancelled' | 'error';
+  cancelling: boolean;
   onStart: () => void;
+  onCancel: () => void;
 }
 
 export function ProgressSection({
@@ -28,7 +31,10 @@ export function ProgressSection({
   jobSummary,
   jobError,
   jobFailures,
+  jobPhase,
+  cancelling,
   onStart,
+  onCancel,
 }: ProgressSectionProps) {
   const done = progress ? progress.inspected + progress.failed : 0;
   const scanText = !scanning || !progress
@@ -39,14 +45,19 @@ export function ProgressSection({
   const processed = jobProgress ? jobProgress.succeeded + jobProgress.failed : 0;
   const jobPercent = jobProgress && jobProgress.total > 0 ? Math.round((processed / jobProgress.total) * 100) : processing ? 0 : null;
   const statusText = processing
-    ? jobProgress
-      ? `Processing ${processed} of ${jobProgress.total}${jobProgress.currentFile ? `: ${jobProgress.currentFile}` : '.'}`
-      : 'Processing…'
-    : jobError
-      ? jobError
-      : jobSummary
-        ? `Finished. ${jobSummary.succeeded} succeeded, ${jobSummary.failed} failed, ${jobSummary.outputFiles} files written.`
-        : scanText;
+    ? cancelling
+      ? 'Cancelling…'
+      : jobProgress
+        ? `Processing ${processed} of ${jobProgress.total}${jobProgress.currentFile ? `: ${jobProgress.currentFile}` : '.'}`
+        : 'Processing…'
+    : jobPhase === 'cancelled'
+      ? 'Processing was cancelled.'
+      : jobError
+        ? jobError
+        : jobSummary
+          ? `Finished. ${jobSummary.succeeded} succeeded, ${jobSummary.failed} failed, ${jobSummary.outputFiles} files written.`
+          : scanText;
+  const stageLabel = processing ? 'Processing' : jobPhase === 'cancelled' ? 'Cancelled' : scanning ? 'Scanning' : jobSummary ? 'Finished' : 'Idle';
 
   return (
     <Section
@@ -66,7 +77,7 @@ export function ProgressSection({
 
       <div className="progress-block">
         <div className="progress-head">
-          <span>{processing ? 'Processing' : scanning ? 'Scanning' : jobSummary ? 'Finished' : 'Idle'}</span>
+          <span>{stageLabel}</span>
           <span>{jobPercent !== null ? `${jobPercent}%` : scanning && progress?.stage === 'reading' && progress.discovered > 0 ? `${Math.round((done / progress.discovered) * 100)}%` : scanning ? '…' : '0%'}</span>
         </div>
         {processing ? <progress max={100} value={jobPercent ?? 0} aria-label="Processing progress" /> : null}
@@ -75,11 +86,17 @@ export function ProgressSection({
         </p>
       </div>
 
-      <button type="button" className="button primary wide" disabled={!canStart} aria-describedby="processing-note" onClick={onStart}>
-        {processing ? 'Processing…' : 'Start processing'}
-      </button>
+      {processing ? (
+        <button type="button" className="button wide" onClick={onCancel} disabled={cancelling}>
+          {cancelling ? 'Cancelling…' : 'Cancel processing'}
+        </button>
+      ) : (
+        <button type="button" className="button primary wide" disabled={!canStart} aria-describedby="processing-note" onClick={onStart}>
+          Start processing
+        </button>
+      )}
       <p className="hint" id="processing-note">
-        {processing ? 'A processing job is already running.' : jobError ?? startBlocker ?? 'Valid images are ready.'}
+        {processing ? 'Cancel stops after the current image. Finished files are kept.' : jobPhase === 'cancelled' ? 'Processing was cancelled.' : jobError ?? startBlocker ?? 'Valid images are ready.'}
       </p>
       {jobFailures.length > 0 ? (
         <ul className="warnings">

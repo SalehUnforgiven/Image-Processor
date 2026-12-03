@@ -5,13 +5,15 @@ import { createFolderRouter } from './routes/folders';
 import { createJobRouter } from './routes/jobs';
 import { healthRouter } from './routes/health';
 import { createScanRouter } from './routes/scans';
+import { ActivityLock } from './activity-lock';
 import { JobRegistry } from './services/job-registry';
 import { ScanRegistry } from './services/scan-registry';
 
 export function createApp(options: { token: string }): Express {
   const app = express();
-  const registry = new ScanRegistry();
-  const jobs = new JobRegistry();
+  const activity = new ActivityLock();
+  const registry = new ScanRegistry(activity);
+  const jobs = new JobRegistry(activity);
   app.disable('x-powered-by');
   app.use(
     cors({

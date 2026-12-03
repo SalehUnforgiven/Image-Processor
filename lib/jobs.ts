@@ -24,6 +24,10 @@ export async function createJob(draft: JobDraft): Promise<JobCreatedResponse> {
   return body;
 }
 
+export async function cancelJob(jobId: string): Promise<void> {
+  await requestJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+}
+
 export async function readJobEvents(
   jobId: string,
   signal: AbortSignal,
