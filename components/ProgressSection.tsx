@@ -6,9 +6,11 @@ interface ProgressSectionProps {
   checks: JobCheck[];
   scanning: boolean;
   progress: ScanProgress | null;
+  canStart: boolean;
+  startBlocker: string | null;
 }
 
-export function ProgressSection({ checks, scanning, progress }: ProgressSectionProps) {
+export function ProgressSection({ checks, scanning, progress, canStart, startBlocker }: ProgressSectionProps) {
   const done = progress ? progress.inspected + progress.failed : 0;
   const scanText = !scanning || !progress
     ? 'No scan is running.'
@@ -20,7 +22,7 @@ export function ProgressSection({ checks, scanning, progress }: ProgressSectionP
     <Section
       step="05"
       title="Progress"
-      description="Scan progress appears here. Image processing is still a separate later step."
+      description="Start processing stays off until the folders, settings, and a completed scan are ready."
     >
       <ul className="checks">
         {checks.map((check) => (
@@ -42,11 +44,11 @@ export function ProgressSection({ checks, scanning, progress }: ProgressSectionP
         </p>
       </div>
 
-      <button type="button" className="button primary wide" disabled aria-describedby="processing-note">
+      <button type="button" className="button primary wide" disabled={!canStart} aria-describedby="processing-note">
         Start processing
       </button>
       <p className="hint" id="processing-note">
-        Image processing is not connected yet.
+        {startBlocker ?? 'Valid images are ready.'}
       </p>
     </Section>
   );

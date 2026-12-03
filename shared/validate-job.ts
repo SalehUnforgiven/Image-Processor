@@ -69,6 +69,46 @@ function enabledFormatsAreValid(formats: OutputSettings): boolean {
   return true;
 }
 
+export type ScanPhase = 'idle' | 'scanning' | 'completed' | 'cancelled' | 'error';
+
+export interface ProcessingReadiness {
+  draft: JobDraft;
+  inputReady: boolean;
+  outputReady: boolean;
+  inputError: string | null;
+  outputError: string | null;
+  scanPhase: ScanPhase;
+  inspectedCount: number;
+  scanInProgress: boolean;
+  processing: boolean;
+}
+
+export function canStartProcessing(state: ProcessingReadiness): boolean {
+  if (state.processing || state.scanInProgress) return false;
+  if (state.scanPhase !== 'completed' || state.inspectedCount < 1) return false;
+  if (!state.inputReady || state.inputError !== null) return false;
+  if (!state.outputReady || state.outputError !== null) return false;
+  return assessJobDraft(state.draft).every((check) => check.ok);
+}
+
+export function startProcessingBlocker(state: ProcessingReadiness): string | null {
+  if (canStartProcessing(state)) return null;
+  if (state.processing) return 'A processing job is already running.';
+  if (state.scanInProgress || state.scanPhase === 'scanning') return 'Wait for the scan to finish.';
+  if (state.draft.inputDir === null) return 'Choose an input folder.';
+  if (state.inputError !== null) return state.inputError;
+  if (!state.inputReady) return 'Checking the input folder.';
+  if (state.draft.outputDir === null) return 'Choose an output folder.';
+  if (state.outputError !== null) return state.outputError;
+  if (!state.outputReady) return 'Checking the output folder.';
+  if (state.scanPhase === 'cancelled' || state.scanPhase === 'error' || state.scanPhase === 'idle') {
+    return 'Scan the input folder before processing.';
+  }
+  if (state.inspectedCount < 1) return 'No valid images are available to process.';
+  const failed = assessJobDraft(state.draft).find((check) => !check.ok);
+  return failed === undefined ? 'Processing is not ready.' : failed.label;
+}
+
 export function assessJobDraft(draft: JobDraft): JobCheck[] {
   const separated =
     draft.inputDir !== null &&

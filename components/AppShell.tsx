@@ -7,7 +7,7 @@ import { createDefaultJobDraft } from '../shared/defaults';
 import type { FolderPurpose } from '../shared/desktop';
 import type { JobDraft, OutputSettings, ResizeSettings } from '../shared/types';
 import type { ScanCompletePayload, ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
-import { assessJobDraft } from '../shared/validate-job';
+import { assessJobDraft, canStartProcessing, startProcessingBlocker, type ProcessingReadiness } from '../shared/validate-job';
 import { DimensionsSection } from './DimensionsSection';
 import { FolderSection } from './FolderSection';
 import { FormatsSection } from './FormatsSection';
@@ -190,6 +190,18 @@ export function AppShell() {
 
   const scanning = scan.phase === 'scanning';
   const apiOnline = apiState.status === 'online';
+  const readiness: ProcessingReadiness = {
+    draft,
+    inputReady,
+    outputReady,
+    inputError,
+    outputError,
+    scanPhase: scan.phase,
+    inspectedCount: scan.summary?.inspected ?? 0,
+    scanInProgress: scanning || starting,
+    processing: false,
+  };
+  const canStart = canStartProcessing(readiness);
   const scanDisabled =
     !apiOnline ||
     browsing ||
@@ -276,7 +288,13 @@ export function AppShell() {
             <FormatsSection formats={draft.formats} onChange={updateFormats} />
           </div>
           <aside className="summary">
-            <ProgressSection checks={assessJobDraft(draft)} scanning={scanning} progress={scan.progress} />
+            <ProgressSection
+              checks={assessJobDraft(draft)}
+              scanning={scanning}
+              progress={scan.progress}
+              canStart={canStart}
+              startBlocker={startProcessingBlocker(readiness)}
+            />
             <ReportSection outputDir={draft.outputDir} summary={scan.summary} note={scan.note} />
           </aside>
         </div>
