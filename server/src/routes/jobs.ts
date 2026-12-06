@@ -1,8 +1,11 @@
 import { Router } from 'express';
 import type { Response } from 'express';
+import { isAspectPreset, isCropAnchor, isPositiveRatio, isProcessingMode } from '../../../shared/crop';
+import { createDefaultCropSettings } from '../../../shared/defaults';
+import { DEFAULT_HEIGHT, DEFAULT_WIDTH } from '../../../shared/constants';
 import type { JobRequest } from '../../../shared/job';
-import type { OutputSettings, ResizeSettings } from '../../../shared/types';
-import { processingSettingsAreValid } from '../../../shared/validate-job';
+import type { CropSettings, FitMode, OutputSettings, ProcessingMode, ResizeMode, ResizeSettings } from '../../../shared/types';
+import { jobSettingsAreValid } from '../../../shared/validate-job';
 import { requireToken } from '../auth';
 import { ScanBusyError, ScanPathError } from '../scan-errors';
 import { JobRegistry, type JobListenerEvent } from '../services/job-registry';
@@ -17,7 +20,7 @@ export function createJobRouter(token: string, registry: JobRegistry): Router {
     try {
       console.info('[START:API] request received');
       const body = readJobRequest(request.body);
-      if (!processingSettingsAreValid(body.resize, body.formats)) {
+      if (!jobSettingsAreValid(body)) {
         throw new ScanPathError('The processing settings are not valid.');
       }
       const jobId = await registry.start(body);
@@ -106,33 +109,94 @@ function readJobRequest(body: unknown): JobRequest {
   if (typeof record.preserveFolderStructure !== 'boolean' || typeof record.includeParentFolderName !== 'boolean') {
     throw new ScanPathError('The folder settings are not valid.');
   }
+  const processingMode = readProcessingMode(record.processingMode);
   return {
     inputDir: record.inputDir,
     outputDir: record.outputDir,
     preserveFolderStructure: record.preserveFolderStructure,
     includeParentFolderName: record.includeParentFolderName,
-    resize: readResize(record.resize),
+    processingMode,
+    crop: readCrop(record.crop, processingMode),
+    resize: readResize(record.resize, processingMode),
     formats: readFormats(record.formats),
   };
 }
 
-function readResize(value: unknown): ResizeSettings {
-  if (typeof value !== 'object' || value === null) throw new ScanPathError('The resize settings are not valid.');
+function readProcessingMode(value: unknown): ProcessingMode {
+  if (value === undefined) return 'resize';
+  if (!isProcessingMode(value)) throw new ScanPathError('The processing mode is not valid.');
+  return value;
+}
+
+function readCrop(value: unknown, processingMode: ProcessingMode): CropSettings {
+  const fallback = createDefaultCropSettings();
+  if (typeof value !== 'object' || value === null) {
+    if (processingMode === 'resize') return fallback;
+    throw new ScanPathError('The crop settings are not valid.');
+  }
   const record = value as Record<string, unknown>;
-  if (record.mode !== 'fixed' && record.mode !== 'width' && record.mode !== 'height') {
-    throw new ScanPathError('The resize mode is not valid.');
+  const anchor = isCropAnchor(record.anchor) ? record.anchor : null;
+  const preset = isAspectPreset(record.preset) ? record.preset : null;
+  const ratioWidth = isPositiveRatio(record.ratioWidth) ? record.ratioWidth : null;
+  const ratioHeight = isPositiveRatio(record.ratioHeight) ? record.ratioHeight : null;
+  if (processingMode === 'resize') {
+    return {
+      anchor: anchor ?? fallback.anchor,
+      preset: preset ?? fallback.preset,
+      ratioWidth: ratioWidth ?? fallback.ratioWidth,
+      ratioHeight: ratioHeight ?? fallback.ratioHeight,
+    };
   }
-  if (record.fit !== 'contain' && record.fit !== 'cover' && record.fit !== 'fill') {
-    throw new ScanPathError('The fit mode is not valid.');
-  }
-  if (typeof record.width !== 'number' || typeof record.height !== 'number' || typeof record.withoutEnlargement !== 'boolean') {
-    throw new ScanPathError('The resize settings are not valid.');
+  if (anchor === null) throw new ScanPathError('The crop position is not valid.');
+  if (processingMode === 'crop') {
+    if (preset === null) throw new ScanPathError('The aspect ratio is not valid.');
+    if (preset === 'custom' && (ratioWidth === null || ratioHeight === null)) {
+      throw new ScanPathError('The custom aspect ratio is not valid.');
+    }
   }
   return {
-    mode: record.mode,
-    width: record.width,
-    height: record.height,
-    fit: record.fit,
+    anchor,
+    preset: preset ?? fallback.preset,
+    ratioWidth: ratioWidth ?? fallback.ratioWidth,
+    ratioHeight: ratioHeight ?? fallback.ratioHeight,
+  };
+}
+
+function readResizeMode(value: unknown): ResizeMode {
+  if (value === 'fixed' || value === 'width' || value === 'height') return value;
+  throw new ScanPathError('The resize mode is not valid.');
+}
+
+function readFitMode(value: unknown): FitMode {
+  if (value === 'contain' || value === 'cover' || value === 'fill') return value;
+  throw new ScanPathError('The fit mode is not valid.');
+}
+
+function readResize(value: unknown, processingMode: ProcessingMode): ResizeSettings {
+  if (typeof value !== 'object' || value === null) throw new ScanPathError('The resize settings are not valid.');
+  const record = value as Record<string, unknown>;
+  const mode = readResizeMode(record.mode);
+  const fit = readFitMode(record.fit);
+  if (typeof record.withoutEnlargement !== 'boolean') {
+    throw new ScanPathError('The resize settings are not valid.');
+  }
+  const width = typeof record.width === 'number' ? record.width : null;
+  const height = typeof record.height === 'number' ? record.height : null;
+  if (processingMode === 'crop') {
+    return {
+      mode,
+      width: width ?? DEFAULT_WIDTH,
+      height: height ?? DEFAULT_HEIGHT,
+      fit,
+      withoutEnlargement: record.withoutEnlargement,
+    };
+  }
+  if (width === null || height === null) throw new ScanPathError('The resize settings are not valid.');
+  return {
+    mode,
+    width,
+    height,
+    fit,
     withoutEnlargement: record.withoutEnlargement,
   };
 }

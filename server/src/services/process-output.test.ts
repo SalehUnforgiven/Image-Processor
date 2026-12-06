@@ -65,6 +65,8 @@ function requestFor(inputDir: string, outputDir: string, resize: ResizeSettings,
     outputDir,
     preserveFolderStructure: true,
     includeParentFolderName: false,
+    processingMode: draft.processingMode,
+    crop: draft.crop,
     resize,
     formats: {
       jpeg: {

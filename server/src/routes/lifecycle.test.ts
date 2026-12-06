@@ -51,6 +51,8 @@ function jobBody(inputDir: string, outputDir: string, width = 8): JobRequest {
     outputDir,
     preserveFolderStructure: true,
     includeParentFolderName: false,
+    processingMode: draft.processingMode,
+    crop: draft.crop,
     resize: { ...draft.resize, mode: 'width', width, height: 1080, withoutEnlargement: false },
     formats: draft.formats,
   };

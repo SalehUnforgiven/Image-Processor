@@ -7,7 +7,16 @@ import {
   DEFAULT_WEBP_QUALITY,
   DEFAULT_WIDTH,
 } from './constants';
-import type { JobDraft } from './types';
+import type { CropSettings, JobDraft } from './types';
+
+export function createDefaultCropSettings(): CropSettings {
+  return {
+    preset: '1:1',
+    ratioWidth: 1,
+    ratioHeight: 1,
+    anchor: 'center',
+  };
+}
 
 export function createDefaultJobDraft(): JobDraft {
   return {
@@ -15,6 +24,8 @@ export function createDefaultJobDraft(): JobDraft {
     outputDir: null,
     preserveFolderStructure: true,
     includeParentFolderName: false,
+    processingMode: 'resize',
+    crop: createDefaultCropSettings(),
     resize: {
       mode: 'width',
       width: DEFAULT_WIDTH,

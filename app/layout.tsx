@@ -5,7 +5,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'Image Processor',
-  description: 'Batch resize and convert images on this computer.',
+  description: 'Batch resize, crop, and convert images on this computer.',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

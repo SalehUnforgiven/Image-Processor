@@ -1,5 +1,5 @@
 import { formatBytes, formatDuration } from '../lib/format';
-import type { JobSummary } from '../shared/job';
+import type { JobFailure, JobSummary } from '../shared/job';
 import type { ScanSummary } from '../shared/scan';
 import { Section } from './Section';
 
@@ -7,12 +7,13 @@ interface ReportSectionProps {
   outputDir: string | null;
   summary: ScanSummary | null;
   note: string | null;
+  failures: JobFailure[];
   job: JobSummary | null;
   jobPhase: 'idle' | 'running' | 'completed' | 'cancelled' | 'error';
   jobError: string | null;
 }
 
-export function ReportSection({ outputDir, summary, note, job, jobPhase, jobError }: ReportSectionProps) {
+export function ReportSection({ outputDir, summary, note, failures, job, jobPhase, jobError }: ReportSectionProps) {
   const rows: Array<[string, string]> = job
     ? [
         ['Processed', String(job.total)],
@@ -58,6 +59,15 @@ export function ReportSection({ outputDir, summary, note, job, jobPhase, jobErro
       </dl>
       {jobError ? <p className="error" role="alert">{jobError}</p> : null}
       {note ? <p className="note">{note}</p> : null}
+      {failures.length > 0 ? (
+        <ul className="warnings">
+          {failures.map((failure) => (
+            <li key={`${failure.relativePath}:${failure.error}`}>
+              {failure.relativePath}: {failure.error}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </Section>
   );
 }

@@ -8,9 +8,10 @@ import {
   QUALITY_MAX,
   QUALITY_MIN,
 } from './constants';
-import { createDefaultJobDraft } from './defaults';
-import type { FitMode, JobDraft, OutputSettings, ResizeMode, ResizeSettings } from './types';
-import { processingSettingsAreValid } from './validate-job';
+import { isAspectPreset, isCropAnchor, isPositiveRatio, isProcessingMode, isTargetDimension } from './crop';
+import { createDefaultCropSettings, createDefaultJobDraft } from './defaults';
+import type { CropSettings, FitMode, JobDraft, OutputSettings, ProcessingMode, ResizeMode, ResizeSettings } from './types';
+import { activeProcessingIsValid, processingSettingsAreValid } from './validate-job';
 
 export const SETTINGS_VERSION = 1;
 export const SETTINGS_FILE_NAME = 'settings.json';
@@ -50,6 +51,20 @@ function readMode(value: unknown, fallback: ResizeMode): ResizeMode {
 
 function readFit(value: unknown, fallback: FitMode): FitMode {
   return value === 'contain' || value === 'cover' || value === 'fill' ? value : fallback;
+}
+
+function readProcessingMode(value: unknown, fallback: ProcessingMode): ProcessingMode {
+  return isProcessingMode(value) ? value : fallback;
+}
+
+function readCrop(value: unknown, fallback: CropSettings): CropSettings {
+  if (!isRecord(value)) return fallback;
+  return {
+    preset: isAspectPreset(value.preset) ? value.preset : fallback.preset,
+    ratioWidth: isPositiveRatio(value.ratioWidth) ? value.ratioWidth : fallback.ratioWidth,
+    ratioHeight: isPositiveRatio(value.ratioHeight) ? value.ratioHeight : fallback.ratioHeight,
+    anchor: isCropAnchor(value.anchor) ? value.anchor : fallback.anchor,
+  };
 }
 
 function readBackground(value: unknown, fallback: string): string {
@@ -114,6 +129,8 @@ export function coerceJobDraft(value: unknown): JobDraft {
       typeof value.includeParentFolderName === 'boolean'
         ? value.includeParentFolderName
         : fallback.includeParentFolderName,
+    processingMode: readProcessingMode(value.processingMode, fallback.processingMode),
+    crop: readCrop(value.crop, fallback.crop),
     resize: coerceResize(value.resize, fallback.resize),
     formats: coerceFormats(value.formats, fallback.formats),
   };
@@ -148,7 +165,8 @@ function formatsAreComplete(formats: OutputSettings): boolean {
 
 // Returns a draft safe to write, or null when the payload must not replace the saved file.
 export function persistableSettings(value: unknown): JobDraft | null {
-  if (!isRecord(value) || !isRecord(value.resize) || !isRecord(value.formats)) return null;
+  if (!isRecord(value) || !isRecord(value.resize) || !isRecord(value.formats) || !isRecord(value.crop)) return null;
+  if (!isProcessingMode(value.processingMode)) return null;
   const jpeg = value.formats.jpeg;
   const webp = value.formats.webp;
   const png = value.formats.png;
@@ -180,10 +198,21 @@ export function persistableSettings(value: unknown): JobDraft | null {
     return null;
   }
 
+  if (!isCropAnchor(value.crop.anchor) || !isAspectPreset(value.crop.preset)) return null;
+  if (typeof value.crop.ratioWidth !== 'number' || typeof value.crop.ratioHeight !== 'number') return null;
+  const customRatio = isPositiveRatio(value.crop.ratioWidth) && isPositiveRatio(value.crop.ratioHeight);
+  if (value.crop.preset === 'custom' && !customRatio) return null;
+
   const inputDir = optionalPath(value.inputDir);
   const outputDir = optionalPath(value.outputDir);
   if (inputDir === undefined || outputDir === undefined) return null;
 
+  const crop: CropSettings = {
+    preset: value.crop.preset,
+    ratioWidth: customRatio ? value.crop.ratioWidth : createDefaultCropSettings().ratioWidth,
+    ratioHeight: customRatio ? value.crop.ratioHeight : createDefaultCropSettings().ratioHeight,
+    anchor: value.crop.anchor,
+  };
   const resize: ResizeSettings = {
     mode: value.resize.mode,
     width: value.resize.width,
@@ -198,12 +227,21 @@ export function persistableSettings(value: unknown): JobDraft | null {
     avif: { enabled: avif.enabled, quality: avif.quality },
   };
   if (!formatsAreComplete(formats) || !processingSettingsAreValid(resize, formats)) return null;
+  if (!activeProcessingIsValid({ processingMode: value.processingMode, crop, resize })) return null;
+  if (
+    value.processingMode === 'crop-resize' &&
+    (!isTargetDimension(resize.width) || !isTargetDimension(resize.height))
+  ) {
+    return null;
+  }
 
   return {
     inputDir,
     outputDir,
     preserveFolderStructure: value.preserveFolderStructure,
     includeParentFolderName: value.includeParentFolderName,
+    processingMode: value.processingMode,
+    crop,
     resize: {
       ...resize,
       width: isIntegerInRange(resize.width, DIMENSION_MIN, DIMENSION_MAX) ? resize.width : DEFAULT_WIDTH,
@@ -222,6 +260,13 @@ export function serializeUserSettings(value: unknown): string | null {
     outputDir: draft.outputDir,
     preserveFolderStructure: draft.preserveFolderStructure,
     includeParentFolderName: draft.includeParentFolderName,
+    processingMode: draft.processingMode,
+    crop: {
+      preset: draft.crop.preset,
+      ratioWidth: draft.crop.ratioWidth,
+      ratioHeight: draft.crop.ratioHeight,
+      anchor: draft.crop.anchor,
+    },
     resize: {
       mode: draft.resize.mode,
       width: draft.resize.width,

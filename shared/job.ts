@@ -1,10 +1,12 @@
-import type { OutputSettings, ResizeSettings } from './types';
+import type { CropSettings, OutputSettings, ProcessingMode, ResizeSettings } from './types';
 
 export interface JobRequest {
   inputDir: string;
   outputDir: string;
   preserveFolderStructure: boolean;
   includeParentFolderName: boolean;
+  processingMode: ProcessingMode;
+  crop: CropSettings;
   resize: ResizeSettings;
   formats: OutputSettings;
 }

@@ -3,10 +3,11 @@ import fs from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
+import { previewCrop } from '../../../shared/crop';
 import type { JobFailure, JobProgress, JobRequest, JobSummary } from '../../../shared/job';
 import type { ScanImageRecord } from '../../../shared/scan';
-import { processingSettingsAreValid } from '../../../shared/validate-job';
 import type { OutputFormat, ResizeSettings } from '../../../shared/types';
+import { jobSettingsAreValid } from '../../../shared/validate-job';
 import { isSafeEntryName, isSameOrInside } from '../paths';
 import { ScanPathError } from '../scan-errors';
 import { scanImages } from './scan-images';
@@ -28,7 +29,7 @@ export interface ProcessImagesOptions {
 
 export async function processImages(request: JobRequest, options: ProcessImagesOptions = {}): Promise<ProcessImagesResult> {
   const startedAt = Date.now();
-  if (!processingSettingsAreValid(request.resize, request.formats)) {
+  if (!jobSettingsAreValid(request)) {
     throw new ScanPathError('The processing settings are not valid.');
   }
   const inputRoot = await validateInputDirectory(request.inputDir);
@@ -73,11 +74,16 @@ export async function processImages(request: JobRequest, options: ProcessImagesO
         return finish('cancelled', failures, succeeded, failed, outputFiles, startedAt, images.length);
       }
       failed += 1;
-      pushFailure(failures, relativePath);
-      console.error('[START:ERROR]', {
-        file: relativePath,
-        name: error instanceof Error ? error.name : 'Error',
-      });
+      if (error instanceof ImageSkipped) {
+        pushFailure(failures, relativePath, error.message);
+        console.info('[START:SKIP]', { file: relativePath });
+      } else {
+        pushFailure(failures, relativePath);
+        console.error('[START:ERROR]', {
+          file: relativePath,
+          name: error instanceof Error ? error.name : 'Error',
+        });
+      }
     }
     console.info('[START:PROGRESS]', { succeeded, failed, total: images.length });
     emit(relativePath);
@@ -116,6 +122,13 @@ class ProcessingCancelled extends Error {
   }
 }
 
+class ImageSkipped extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ImageSkipped';
+  }
+}
+
 function ensureActive(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new ProcessingCancelled();
 }
@@ -137,9 +150,18 @@ async function writeImageFormats(
   const base = outputFileBase(image.relativeDirectory, image.fileName, request.includeParentFolderName);
   // Sharp's encode call runs to completion. Cancellation is observed before the
   // next format or image, and any files from this image are removed.
-  const prepared = applyResize(
+  const sourceWidth = image.width;
+  const sourceHeight = image.height;
+  if (sourceWidth === null || sourceHeight === null) {
+    throw new ScanPathError('The image dimensions could not be read.');
+  }
+  // rotate() applies EXIF orientation before extract, matching the oriented
+  // dimensions stored by the scan and used by the preview.
+  const prepared = applyProcessing(
     sharp(source, { failOn: 'none', sequentialRead: true, pages: 1, animated: false }).rotate(),
-    request.resize,
+    sourceWidth,
+    sourceHeight,
+    request,
   );
   const created: string[] = [];
   try {
@@ -181,6 +203,35 @@ async function removeCreated(created: string[]): Promise<void> {
       console.error('[START:ERROR]', { name: lastError instanceof Error ? lastError.name : 'CleanupError' });
     }
   }
+}
+
+function applyProcessing(
+  image: sharp.Sharp,
+  sourceWidth: number,
+  sourceHeight: number,
+  request: JobRequest,
+): sharp.Sharp {
+  if (request.processingMode === 'resize') return applyResize(image, request.resize);
+  const preview = previewCrop(sourceWidth, sourceHeight, request.processingMode, request.resize, request.crop);
+  if (preview === null) throw new ScanPathError('The crop settings are not valid.');
+  if (preview.skipped) {
+    throw new ImageSkipped(
+      preview.skipReason ?? 'Skipped because upscaling is disabled and the target size cannot be reached.',
+    );
+  }
+  const extracted = image.extract({
+    left: preview.crop.left,
+    top: preview.crop.top,
+    width: preview.crop.width,
+    height: preview.crop.height,
+  });
+  if (request.processingMode === 'crop') return extracted;
+  return extracted.resize({
+    width: preview.outputWidth,
+    height: preview.outputHeight,
+    fit: 'fill',
+    withoutEnlargement: false,
+  });
 }
 
 function applyResize(image: sharp.Sharp, resize: ResizeSettings): sharp.Sharp {
@@ -318,7 +369,7 @@ function displayPath(image: ScanImageRecord): string {
   return image.relativeDirectory.length > 0 ? `${image.relativeDirectory}/${image.fileName}` : image.fileName;
 }
 
-function pushFailure(failures: JobFailure[], relativePath: string): void {
+function pushFailure(failures: JobFailure[], relativePath: string, reason = 'The image could not be processed.'): void {
   if (failures.length >= FAILURE_LIMIT) return;
-  failures.push({ relativePath, error: 'The image could not be processed.' });
+  failures.push({ relativePath, error: reason });
 }

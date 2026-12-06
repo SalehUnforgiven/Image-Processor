@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { formatBytes, formatDimension } from '../lib/format';
 import { SCAN_PAGE_SIZE } from '../shared/constants';
+import { previewCrop } from '../shared/crop';
 import { previewOutputSize } from '../shared/resize-preview';
 import { formatLabel, type ScanImageRecord, type ScanProgress, type ScanSummary } from '../shared/scan';
-import type { ResizeSettings } from '../shared/types';
+import type { CropSettings, ProcessingMode, ResizeSettings } from '../shared/types';
 
 interface ScanResultsProps {
   scanning: boolean;
   progress: ScanProgress | null;
   summary: ScanSummary | null;
   images: ScanImageRecord[];
+  processingMode: ProcessingMode;
+  crop: CropSettings;
   resize: ResizeSettings;
   note: string | null;
   warnings: string[];
@@ -20,6 +23,8 @@ export function ScanResults({
   progress,
   summary,
   images,
+  processingMode,
+  crop,
   resize,
   note,
   warnings,
@@ -95,7 +100,9 @@ export function ScanResults({
                   <td>{formatLabel(image.format, image.extension)}</td>
                   <td className="num">{image.width ?? '—'}</td>
                   <td className="num">{image.height ?? '—'}</td>
-                  <td className="num">{outputSize(image, resize)}</td>
+                  <td className="num" title={outputPreview(image, processingMode, crop, resize).title}>
+                    {outputPreview(image, processingMode, crop, resize).label}
+                  </td>
                   <td className="num">{formatBytes(image.fileSize)}</td>
                   <td>
                     <span className={image.status === 'inspected' ? 'badge ok' : 'badge bad'} title={image.error ?? undefined}>
@@ -130,11 +137,22 @@ export function ScanResults({
   );
 }
 
-function outputSize(image: ScanImageRecord, resize: ResizeSettings): string {
-  if (image.width === null || image.height === null) return '—';
-  const preview = previewOutputSize(image.width, image.height, resize);
-  if (!preview) return '—';
-  return formatDimension(preview.width, preview.height);
+function outputPreview(
+  image: ScanImageRecord,
+  processingMode: ProcessingMode,
+  crop: CropSettings,
+  resize: ResizeSettings,
+): { label: string; title: string } {
+  if (image.width === null || image.height === null) return { label: '—', title: '' };
+  if (processingMode === 'resize') {
+    const preview = previewOutputSize(image.width, image.height, resize);
+    if (!preview) return { label: '—', title: '' };
+    return { label: formatDimension(preview.width, preview.height), title: '' };
+  }
+  const preview = previewCrop(image.width, image.height, processingMode, resize, crop);
+  if (!preview) return { label: '—', title: '' };
+  if (preview.skipped) return { label: 'Skipped', title: preview.skipReason ?? '' };
+  return { label: formatDimension(preview.outputWidth, preview.outputHeight), title: '' };
 }
 
 function countText(value: number | null | undefined): string {

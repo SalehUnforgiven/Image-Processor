@@ -2,7 +2,7 @@ import { useEffect, useState, type DragEvent as ReactDragEvent } from 'react';
 import { DropFolderError, entriesFromDataTransfer, folderPathFromDrop } from '../lib/dropped-folder';
 import type { FolderPurpose } from '../shared/desktop';
 import type { ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
-import type { ResizeSettings } from '../shared/types';
+import type { CropSettings, ProcessingMode, ResizeSettings } from '../shared/types';
 import { ScanResults } from './ScanResults';
 import { Section } from './Section';
 
@@ -24,6 +24,8 @@ interface FolderSectionProps {
   progress: ScanProgress | null;
   summary: ScanSummary | null;
   images: ScanImageRecord[];
+  processingMode: ProcessingMode;
+  crop: CropSettings;
   resize: ResizeSettings;
   note: string | null;
   warnings: string[];
@@ -247,6 +249,8 @@ export function FolderSection(props: FolderSectionProps) {
         progress={props.progress}
         summary={props.summary}
         images={props.images}
+        processingMode={props.processingMode}
+        crop={props.crop}
         resize={props.resize}
         note={props.note}
         warnings={props.warnings}

@@ -12,6 +12,7 @@ export const WEB_BASE_URL = `http://${WEB_HOST}:${WEB_PORT}`;
 
 export const DIMENSION_MIN = 1;
 export const DIMENSION_MAX = 16000;
+export const RATIO_MAX = 100000;
 
 export const QUALITY_MIN = 1;
 export const QUALITY_MAX = 100;

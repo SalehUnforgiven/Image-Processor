@@ -181,6 +181,39 @@ test('falls back when settings are invalid or outdated', async () => {
   }
 });
 
+test('keeps crop settings across a restart and repairs older files', async () => {
+  const directory = await tempDirectory();
+  try {
+    const draft = sampleDraft(path.join(directory, 'input'), path.join(directory, 'output'));
+    draft.processingMode = 'crop-resize';
+    draft.crop = { preset: 'custom', ratioWidth: 2.5, ratioHeight: 1, anchor: 'bottom-right' };
+    draft.resize = { ...draft.resize, width: 1080, height: 1350, withoutEnlargement: false };
+    assert.equal(await saveSettingsFile(directory, draft), true);
+    assert.deepEqual(loadSettingsFile(directory), draft);
+
+    await writeFile(
+      settingsFilePath(directory),
+      JSON.stringify({
+        version: 1,
+        inputDir: draft.inputDir,
+        outputDir: draft.outputDir,
+        preserveFolderStructure: true,
+        includeParentFolderName: false,
+        resize: draft.resize,
+        formats: draft.formats,
+      }),
+    );
+    const legacy = loadSettingsFile(directory);
+    assert.equal(legacy.processingMode, 'resize');
+    assert.equal(legacy.crop.preset, '1:1');
+    assert.equal(legacy.crop.anchor, 'center');
+    assert.equal(legacy.resize.width, 1080);
+    assert.equal(legacy.resize.height, 1350);
+  } finally {
+    await removeTemp(directory);
+  }
+});
+
 test('does not persist secrets or API tokens', async () => {
   const directory = await tempDirectory();
   try {

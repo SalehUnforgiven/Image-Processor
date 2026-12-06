@@ -66,6 +66,8 @@ test('processes one image through the jobs API', async () => {
       outputDir: output,
       preserveFolderStructure: false,
       includeParentFolderName: false,
+      processingMode: draft.processingMode,
+      crop: draft.crop,
       resize: draft.resize,
       formats: draft.formats,
     };

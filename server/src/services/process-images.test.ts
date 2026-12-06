@@ -38,6 +38,8 @@ function jobRequest(
     outputDir,
     preserveFolderStructure: options.preserve ?? true,
     includeParentFolderName: options.prefix,
+    processingMode: draft.processingMode,
+    crop: draft.crop,
     resize: draft.resize,
     formats,
   };
@@ -80,6 +82,8 @@ test('writes a resized image, skips a corrupt file, and does not modify the sour
       outputDir: output,
       preserveFolderStructure: true,
       includeParentFolderName: false,
+      processingMode: draft.processingMode,
+      crop: draft.crop,
       resize: draft.resize,
       formats: draft.formats,
     };
@@ -276,6 +280,8 @@ test('refuses to write when the output folder is inside the input folder', async
         outputDir: output,
         preserveFolderStructure: true,
         includeParentFolderName: false,
+        processingMode: draft.processingMode,
+        crop: draft.crop,
         resize: draft.resize,
         formats: draft.formats,
       }),

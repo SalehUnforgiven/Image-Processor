@@ -6,7 +6,7 @@ import { cancelJob, createJob, readJobEvents } from '../lib/jobs';
 import { cancelScan, checkFolder, createScan, readScanEvents } from '../lib/scans';
 import { createDefaultJobDraft } from '../shared/defaults';
 import type { FolderPurpose } from '../shared/desktop';
-import type { JobDraft, OutputSettings, ResizeSettings } from '../shared/types';
+import type { CropSettings, JobDraft, OutputSettings, ProcessingMode, ResizeSettings } from '../shared/types';
 import type { JobFailure, JobProgress, JobSummary } from '../shared/job';
 import type { ScanCompletePayload, ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
 import { resolveTheme, THEME_STORAGE_KEY, type ThemeName } from '../shared/theme';
@@ -431,6 +431,14 @@ export function AppShell() {
     editDraft((current) => ({ ...current, resize }));
   }
 
+  function updateProcessingMode(processingMode: ProcessingMode): void {
+    editDraft((current) => ({ ...current, processingMode }));
+  }
+
+  function updateCrop(crop: CropSettings): void {
+    editDraft((current) => ({ ...current, crop }));
+  }
+
   function updateFormats(formats: OutputSettings): void {
     editDraft((current) => ({ ...current, formats }));
   }
@@ -490,7 +498,7 @@ export function AppShell() {
             </span>
             <div>
               <h1>Image Processor</h1>
-              <p>Resize and convert folders of images on this computer, leaving every original file untouched.</p>
+              <p>Resize, crop, and convert folders of images on this computer, leaving every original file untouched.</p>
             </div>
           </div>
           <div className="header-tools">
@@ -549,6 +557,8 @@ export function AppShell() {
               progress={scan.progress}
               summary={scan.summary}
               images={scan.images}
+              processingMode={draft.processingMode}
+              crop={draft.crop}
               resize={draft.resize}
               note={scan.note}
               warnings={scan.warnings}
@@ -578,7 +588,16 @@ export function AppShell() {
                 editDraft((current) => ({ ...current, includeParentFolderName: value }))
               }
             />
-            <DimensionsSection resize={draft.resize} onChange={updateResize} />
+            <DimensionsSection
+              resize={draft.resize}
+              processingMode={draft.processingMode}
+              crop={draft.crop}
+              images={scan.images}
+              inputDir={draft.inputDir}
+              onResize={updateResize}
+              onProcessingMode={updateProcessingMode}
+              onCrop={updateCrop}
+            />
             <FormatsSection formats={draft.formats} onChange={updateFormats} />
           </div>
           <aside className="summary">
@@ -604,6 +623,7 @@ export function AppShell() {
               outputDir={draft.outputDir}
               summary={scan.summary}
               note={job.note ?? (job.summary ? null : scan.note)}
+              failures={job.failures}
               job={job.summary}
               jobPhase={job.phase}
               jobError={job.error}

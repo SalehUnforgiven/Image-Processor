@@ -4,6 +4,7 @@ import { serverConfig } from './config';
 import { createFolderRouter } from './routes/folders';
 import { createJobRouter } from './routes/jobs';
 import { healthRouter } from './routes/health';
+import { createPreviewRouter } from './routes/preview';
 import { createScanRouter } from './routes/scans';
 import { ActivityLock } from './activity-lock';
 import { JobRegistry } from './services/job-registry';
@@ -27,6 +28,7 @@ export function createApp(options: { token: string }): Express {
   app.use('/api/folders', createFolderRouter(options.token));
   app.use('/api/scans', createScanRouter(options.token, registry));
   app.use('/api/jobs', createJobRouter(options.token, jobs));
+  app.use('/api/previews', createPreviewRouter(options.token));
   app.use((_request, response) => {
     response.status(404).json({ error: 'Not found' });
   });

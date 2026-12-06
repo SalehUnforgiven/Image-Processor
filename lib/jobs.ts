@@ -11,6 +11,8 @@ export async function createJob(draft: JobDraft): Promise<JobCreatedResponse> {
     outputDir: draft.outputDir,
     preserveFolderStructure: draft.preserveFolderStructure,
     includeParentFolderName: draft.includeParentFolderName,
+    processingMode: draft.processingMode,
+    crop: draft.crop,
     resize: draft.resize,
     formats: draft.formats,
   };

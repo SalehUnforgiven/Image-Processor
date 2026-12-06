@@ -6,7 +6,8 @@ import {
   QUALITY_MAX,
   QUALITY_MIN,
 } from './constants';
-import type { JobDraft, OutputSettings, ResizeSettings } from './types';
+import { isAspectPreset, isCropAnchor, isPositiveRatio, isTargetDimension } from './crop';
+import type { CropSettings, JobDraft, OutputSettings, ProcessingMode, ResizeSettings } from './types';
 
 export interface JobCheck {
   id: string;
@@ -49,6 +50,38 @@ function resizeIsValid(resize: ResizeSettings): boolean {
   return widthOk && heightOk && fitOk;
 }
 
+export function cropSettingsAreValid(crop: CropSettings, processingMode: ProcessingMode): boolean {
+  if (!isCropAnchor(crop.anchor) || !isAspectPreset(crop.preset)) return false;
+  if (processingMode === 'crop' && crop.preset === 'custom') {
+    return isPositiveRatio(crop.ratioWidth) && isPositiveRatio(crop.ratioHeight);
+  }
+  return true;
+}
+
+export function activeProcessingIsValid(input: {
+  processingMode: ProcessingMode;
+  crop: CropSettings;
+  resize: ResizeSettings;
+}): boolean {
+  if (input.processingMode === 'resize') return resizeIsValid(input.resize);
+  if (!cropSettingsAreValid(input.crop, input.processingMode)) return false;
+  if (input.processingMode === 'crop') return true;
+  if (input.processingMode === 'crop-resize') {
+    return isTargetDimension(input.resize.width) && isTargetDimension(input.resize.height);
+  }
+  return false;
+}
+
+function sizeCheck(draft: JobDraft): JobCheck {
+  if (draft.processingMode === 'crop') {
+    return { id: 'size', label: 'Aspect ratio is valid', ok: activeProcessingIsValid(draft) };
+  }
+  if (draft.processingMode === 'crop-resize') {
+    return { id: 'size', label: 'Target size is within range', ok: activeProcessingIsValid(draft) };
+  }
+  return { id: 'size', label: 'Dimensions are within range', ok: resizeIsValid(draft.resize) };
+}
+
 function hasEnabledFormat(formats: OutputSettings): boolean {
   return formats.jpeg.enabled || formats.webp.enabled || formats.png.enabled || formats.avif.enabled;
 }
@@ -83,8 +116,21 @@ export interface ProcessingReadiness {
   processing: boolean;
 }
 
+export function outputSettingsAreValid(formats: OutputSettings): boolean {
+  return hasEnabledFormat(formats) && enabledFormatsAreValid(formats);
+}
+
 export function processingSettingsAreValid(resize: ResizeSettings, formats: OutputSettings): boolean {
-  return resizeIsValid(resize) && hasEnabledFormat(formats) && enabledFormatsAreValid(formats);
+  return resizeIsValid(resize) && outputSettingsAreValid(formats);
+}
+
+export function jobSettingsAreValid(input: {
+  processingMode: ProcessingMode;
+  crop: CropSettings;
+  resize: ResizeSettings;
+  formats: OutputSettings;
+}): boolean {
+  return outputSettingsAreValid(input.formats) && activeProcessingIsValid(input);
 }
 
 export function canStartProcessing(state: ProcessingReadiness): boolean {
@@ -124,7 +170,7 @@ export function assessJobDraft(draft: JobDraft): JobCheck[] {
     { id: 'output', label: 'Output folder selected', ok: draft.outputDir !== null },
     { id: 'separated', label: 'Output folder is outside the input folder', ok: separated },
     { id: 'format', label: 'At least one output format selected', ok: hasEnabledFormat(draft.formats) },
-    { id: 'size', label: 'Dimensions are within range', ok: resizeIsValid(draft.resize) },
+    sizeCheck(draft),
     { id: 'quality', label: 'Quality settings are within range', ok: enabledFormatsAreValid(draft.formats) },
   ];
 }
