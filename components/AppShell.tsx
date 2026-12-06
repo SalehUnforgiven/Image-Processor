@@ -84,6 +84,7 @@ export function AppShell() {
   const cancelJobRequestedRef = useRef(false);
   const jobLockRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const folderCheckRef = useRef({ input: 0, output: 0 });
   const draftRef = useRef(draft);
   const dirtyRef = useRef(false);
   const settingsReadyRef = useRef(false);
@@ -215,6 +216,43 @@ export function AppShell() {
     };
   }, []);
 
+  async function applySelectedFolder(target: FolderPurpose, selected: string): Promise<void> {
+    const generation = ++folderCheckRef.current[target];
+    editDraft((current) =>
+      target === 'input' ? { ...current, inputDir: selected } : { ...current, outputDir: selected },
+    );
+    if (target === 'input') {
+      setInputError(null);
+      setInputReady(false);
+      setScan(IDLE_SCAN);
+      setJob(IDLE_JOB);
+    } else {
+      setOutputError(null);
+      setOutputExists(null);
+      setOutputReady(false);
+      setScan((previous) => ({ ...previous, error: null }));
+      setJob(IDLE_JOB);
+    }
+    try {
+      const result = await checkFolder({ role: target, path: selected });
+      if (folderCheckRef.current[target] !== generation) return;
+      const currentPath = target === 'input' ? draftRef.current.inputDir : draftRef.current.outputDir;
+      if (currentPath !== selected) return;
+      if (target === 'input') setInputReady(true);
+      else {
+        setOutputExists(result.exists);
+        setOutputReady(true);
+      }
+    } catch (error) {
+      if (folderCheckRef.current[target] !== generation) return;
+      const currentPath = target === 'input' ? draftRef.current.inputDir : draftRef.current.outputDir;
+      if (currentPath !== selected) return;
+      const message = error instanceof Error ? error.message : 'The folder could not be checked.';
+      if (target === 'input') setInputError(message);
+      else setOutputError(message);
+    }
+  }
+
   async function browse(target: FolderPurpose): Promise<void> {
     if (!window.desktop || browsing || scan.phase === 'scanning') return;
     setBrowsing(true);
@@ -222,33 +260,7 @@ export function AppShell() {
     try {
       const selected = await window.desktop.selectDirectory(target);
       if (!selected) return;
-      editDraft((current) =>
-        target === 'input' ? { ...current, inputDir: selected } : { ...current, outputDir: selected },
-      );
-      if (target === 'input') {
-        setInputError(null);
-        setInputReady(false);
-        setScan(IDLE_SCAN);
-        setJob(IDLE_JOB);
-      } else {
-        setOutputError(null);
-        setOutputExists(null);
-        setOutputReady(false);
-        setScan((previous) => ({ ...previous, error: null }));
-        setJob(IDLE_JOB);
-      }
-      try {
-        const result = await checkFolder({ role: target, path: selected });
-        if (target === 'input') setInputReady(true);
-        else {
-          setOutputExists(result.exists);
-          setOutputReady(true);
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'The folder could not be checked.';
-        if (target === 'input') setInputError(message);
-        else setOutputError(message);
-      }
+      await applySelectedFolder(target, selected);
     } catch (error) {
       console.error(error);
       setDialogError('Could not open the folder dialog.');
@@ -545,6 +557,11 @@ export function AppShell() {
               }}
               onBrowseOutput={() => {
                 void browse('output');
+              }}
+              onDropFolder={(target, folderPath) => {
+                if (browsing || scanning || starting || processing) return;
+                setDialogError(null);
+                void applySelectedFolder(target, folderPath);
               }}
               onScan={() => {
                 void startScan();

@@ -1,3 +1,6 @@
+import { useEffect, useState, type DragEvent as ReactDragEvent } from 'react';
+import { DropFolderError, entriesFromDataTransfer, folderPathFromDrop } from '../lib/dropped-folder';
+import type { FolderPurpose } from '../shared/desktop';
 import type { ScanImageRecord, ScanProgress, ScanSummary } from '../shared/scan';
 import type { ResizeSettings } from '../shared/types';
 import { ScanResults } from './ScanResults';
@@ -26,6 +29,7 @@ interface FolderSectionProps {
   warnings: string[];
   onBrowseInput: () => void;
   onBrowseOutput: () => void;
+  onDropFolder: (purpose: FolderPurpose, folderPath: string) => void;
   onScan: () => void;
   onCancel: () => void;
 }
@@ -36,21 +40,89 @@ function FolderField({
   idPrefix,
   disabled,
   busy,
+  dropEnabled,
   error,
   onBrowse,
+  onDropPath,
 }: {
   label: string;
   path: string | null;
   idPrefix: string;
   disabled: boolean;
   busy: boolean;
+  dropEnabled: boolean;
   error: string | null;
   onBrowse: () => void;
+  onDropPath: (folderPath: string) => void;
 }) {
   const labelId = `${idPrefix}-folder-label`;
+  const errorId = `${idPrefix}-folder-error`;
+  const [dragOver, setDragOver] = useState(false);
+  const [dropError, setDropError] = useState<string | null>(null);
+  const shownError = dropError ?? error;
+
+  useEffect(() => {
+    if (dropEnabled) return;
+    setDragOver(false);
+  }, [dropEnabled]);
+
+  useEffect(() => {
+    setDropError(null);
+  }, [path]);
+
+  function allowDrop(event: ReactDragEvent<HTMLDivElement>): void {
+    const transfer = event.dataTransfer;
+    if (!dropEnabled || !isFileDrag(transfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    transfer.dropEffect = 'copy';
+  }
+
+  function enterDrop(event: ReactDragEvent<HTMLDivElement>): void {
+    if (!dropEnabled || !isFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    setDropError(null);
+    setDragOver(true);
+  }
+
+  function leaveDrop(event: ReactDragEvent<HTMLDivElement>): void {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    setDragOver(false);
+  }
+
+  function acceptDrop(event: ReactDragEvent<HTMLDivElement>): void {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOver(false);
+    if (!dropEnabled) return;
+    const transfer = event.dataTransfer;
+    if (!transfer || !isFileDrag(transfer)) {
+      setDropError('Drop a folder.');
+      return;
+    }
+    try {
+      const folderPath = folderPathFromDrop(entriesFromDataTransfer(transfer), Array.from(transfer.files), pathForDroppedFile);
+      setDropError(null);
+      onDropPath(folderPath);
+    } catch (caught) {
+      const message = caught instanceof DropFolderError ? caught.message : 'The dropped folder could not be read.';
+      setDropError(message);
+    }
+  }
+
+  const pathInvalid = error !== null || (dropError !== null && path === null);
+  const pathClass = ['path', path ? '' : 'empty', pathInvalid ? 'invalid' : ''].filter((name) => name.length > 0).join(' ');
 
   return (
-    <div className="field">
+    <div
+      className={dragOver ? 'field drop-active' : 'field'}
+      data-drop-zone={idPrefix}
+      onDragEnter={enterDrop}
+      onDragOver={allowDrop}
+      onDragLeave={leaveDrop}
+      onDrop={acceptDrop}
+    >
       <div className="field-label">
         <span id={labelId}>{label}</span>
         <button type="button" className="button" onClick={onBrowse} disabled={disabled} aria-busy={busy}>
@@ -58,15 +130,16 @@ function FolderField({
         </button>
       </div>
       <p
-        className={path ? (error ? 'path invalid' : 'path') : 'path empty'}
+        className={pathClass}
         aria-labelledby={labelId}
+        aria-describedby={shownError ? errorId : undefined}
         title={path ?? undefined}
       >
-        {path ?? 'No folder selected'}
+        {dragOver ? 'Release to use this folder' : (path ?? 'Drop a folder here')}
       </p>
-      {error ? (
-        <p className="error" role="alert">
-          {error}
+      {shownError ? (
+        <p className="error" id={errorId} role="alert">
+          {shownError}
         </p>
       ) : null}
     </div>
@@ -75,13 +148,29 @@ function FolderField({
 
 export function FolderSection(props: FolderSectionProps) {
   const dialogReady = props.desktopAvailable === true && !props.browsing && !props.scanning && !props.starting && !props.processing;
+  const dropEnabled = !props.browsing && !props.scanning && !props.starting && !props.processing;
   const percent = scanPercent(props.progress);
+
+  useEffect(() => {
+    function blockFileNavigation(event: DragEvent): void {
+      if (!isFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    }
+
+    document.addEventListener('dragover', blockFileNavigation);
+    document.addEventListener('drop', blockFileNavigation);
+    return () => {
+      document.removeEventListener('dragover', blockFileNavigation);
+      document.removeEventListener('drop', blockFileNavigation);
+    };
+  }, []);
 
   return (
     <Section
       step="01"
       title="Folders"
-      description="Choose an input folder and scan it. Original files are never modified, and the output folder is not created by the scan."
+      description="Choose an input folder and scan it. Drop a folder onto either field, or use Browse. Original files are never modified, and the output folder is not created by the scan."
     >
       <div className="folder-grid">
         <FolderField
@@ -90,8 +179,10 @@ export function FolderSection(props: FolderSectionProps) {
           idPrefix="input"
           disabled={!dialogReady}
           busy={props.browsing}
+          dropEnabled={dropEnabled}
           error={props.inputError}
           onBrowse={props.onBrowseInput}
+          onDropPath={(folderPath) => props.onDropFolder('input', folderPath)}
         />
         <FolderField
           label="Output folder"
@@ -99,13 +190,15 @@ export function FolderSection(props: FolderSectionProps) {
           idPrefix="output"
           disabled={!dialogReady}
           busy={props.browsing}
+          dropEnabled={dropEnabled}
           error={props.outputError}
           onBrowse={props.onBrowseOutput}
+          onDropPath={(folderPath) => props.onDropFolder('output', folderPath)}
         />
       </div>
 
       {props.desktopAvailable === false ? (
-        <p className="hint">Folder dialogs are available in the desktop window.</p>
+        <p className="hint">Choosing and dropping folders is available in the desktop window.</p>
       ) : null}
       {props.outputExists === false && !props.outputError ? (
         <p className="hint">The output folder does not exist yet. Scanning will not create it.</p>
@@ -160,6 +253,19 @@ export function FolderSection(props: FolderSectionProps) {
       />
     </Section>
   );
+}
+
+function isFileDrag(transfer: DataTransfer | null): transfer is DataTransfer {
+  if (!transfer) return false;
+  return Array.from(transfer.types).includes('Files');
+}
+
+function pathForDroppedFile(file: File): string {
+  const readPath = window.desktop?.pathForFile;
+  if (typeof readPath !== 'function') {
+    throw new DropFolderError('Dropping a folder is available in the desktop window.');
+  }
+  return readPath(file);
 }
 
 function scanPercent(progress: ScanProgress | null): number | null {

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DesktopBridge, FolderPurpose } from '../../shared/desktop';
 
 // Sandboxed preloads cannot import application modules.
@@ -22,6 +22,7 @@ const desktop: DesktopBridge = {
     const result: unknown = await ipcRenderer.invoke(SELECT_DIRECTORY_CHANNEL, purpose);
     return typeof result === 'string' && result.length > 0 ? result : null;
   },
+  pathForFile: (file: unknown): string => webUtils.getPathForFile(file as never),
   getApiBaseUrl: (): string => {
     const value = argumentValue(API_BASE_ARG);
     return value.length > 0 ? value : FALLBACK_API_BASE_URL;

@@ -278,7 +278,14 @@ h2 { font-size: 16px; font-weight: 650; }
   white-space: nowrap;
 }
 
+.path.empty { border-style: dashed; }
 .path.empty, .hint, .example, .empty-row { color: var(--muted); }
+.field.drop-active .path {
+  border-color: var(--accent);
+  border-style: dashed;
+  background: var(--accent-soft);
+  color: var(--ink);
+}
 .example { margin: 0; font-size: 13px; }
 .error { color: var(--danger); }
 
